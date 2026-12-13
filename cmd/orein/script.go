@@ -30,9 +30,20 @@ type runOptions struct {
 }
 
 func runScript(ctx context.Context, options runOptions, stdout, stderr io.Writer) (code int) {
+	var failure error
+	defer func() {
+		if failure == nil {
+			return
+		}
+		if options.repository == "" {
+			fmt.Fprintln(stderr, failure)
+		} else {
+			writeFixtureDiagnostic(stderr, failure)
+		}
+	}()
 	s, err := readScript(options.script)
 	if err != nil {
-		fmt.Fprintln(stderr, "script:", err)
+		failure = fmt.Errorf("script: %w", err)
 		return 1
 	}
 
@@ -43,12 +54,13 @@ func runScript(ctx context.Context, options runOptions, stdout, stderr io.Writer
 	if options.repository != "" {
 		workspace, err := harness.OpenWorkspace(ctx, options.repository)
 		if err != nil {
-			return runFailure(stderr, err)
+			failure = err
+			return runExitCode(err)
 		}
 		defer func() {
 			if err := workspace.Close(); err != nil {
 				if trace == nil || trace.interrupted == nil {
-					fmt.Fprintln(stderr, err)
+					failure = errors.Join(failure, err)
 				}
 				code = 1
 			}
@@ -68,17 +80,13 @@ func runScript(ctx context.Context, options runOptions, stdout, stderr io.Writer
 			// Stderr may share the blocked stdout pipe.
 			return runExitCode(trace.interrupted)
 		}
-		return runFailure(stderr, err)
+		failure = err
+		return runExitCode(err)
 	}
 	if outcome.LastCheck != nil && outcome.LastCheck.ExitCode != 0 {
 		return 3
 	}
 	return 2
-}
-
-func runFailure(stderr io.Writer, err error) int {
-	fmt.Fprintln(stderr, err)
-	return runExitCode(err)
 }
 
 func runExitCode(err error) int {

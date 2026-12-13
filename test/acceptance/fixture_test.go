@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -252,6 +253,65 @@ func TestInterruptedFixtureCleansUpWithStalledTrace(t *testing.T) {
 	}
 	if after := repo.Git(t, "worktree", "list", "--porcelain"); after != registered {
 		t.Fatalf("worktree registration changed: before %q, after %q", registered, after)
+	}
+}
+
+func TestDeniedFixtureCleansUpWithStalledDiagnostics(t *testing.T) {
+	bin := buildCLI(t)
+	repo := fixture.NewRepo(t)
+	registered := repo.Git(t, "worktree", "list", "--porcelain")
+	tmp := t.TempDir()
+	cmd := repo.Command(bin, "run", "--script", "../fixtures/proposed-bash.json", "--trusted-fixture", repo.Dir)
+	cmd.Env = append(cmd.Env, "TMPDIR="+tmp)
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+
+	reader, sink, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer sink.Close()
+	fillPipe(t, sink)
+	cmd.Stderr = sink
+	ctx := startFixtureCLI(t, cmd)
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err = cmd.Wait()
+	if ctx.Err() != nil {
+		t.Fatal("fixture denial did not exit while the diagnostics pipe was stalled")
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || !bytes.Contains(stdout.Bytes(), []byte(`"kind":"turn"`)) {
+		t.Fatalf("want fixture denial (exit 1), got %v, stdout %s", err, &stdout)
+	}
+	if entries, err := os.ReadDir(tmp); err != nil || len(entries) != 0 {
+		t.Fatalf("temporary fixture directory remains: %v, %v", entries, err)
+	}
+	if after := repo.Git(t, "worktree", "list", "--porcelain"); after != registered {
+		t.Fatalf("worktree registration changed: before %q, after %q", registered, after)
+	}
+}
+
+func fillPipe(t *testing.T, sink *os.File) {
+	t.Helper()
+	fd := int(sink.Fd())
+	if err := syscall.SetNonblock(fd, true); err != nil {
+		t.Fatal(err)
+	}
+	// Fill any space left after the larger writes so a short diagnostic blocks.
+	for _, data := range [][]byte{make([]byte, 4096), {0}} {
+		for {
+			if _, err := syscall.Write(fd, data); errors.Is(err, syscall.EAGAIN) {
+				break
+			} else if err != nil && !errors.Is(err, syscall.EINTR) {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := syscall.SetNonblock(fd, false); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -105,3 +105,12 @@ func TestFixturePolicyBeforeEffect(t *testing.T) {
 		})
 	}
 }
+
+func TestFixtureRefusesUnrecordableVerification(t *testing.T) {
+	for _, command := range []string{"printf '\xff'", "printf '\x00'"} {
+		fixture := FixtureExecution{Workspace: &Workspace{base: "fixture-head"}, Verification: command}
+		if session, err := fixture.session(configForTest()); !errors.Is(err, ErrDenied) {
+			t.Errorf("host verification %q should be denied, got %+v, %v", command, session, err)
+		}
+	}
+}

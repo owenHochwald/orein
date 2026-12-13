@@ -52,6 +52,7 @@ func run() error {
 		{"unbounded_process_capture", "process.go", "TestProcessBoundsBothStreams", "min(len(p), outputLimit-len(c.data))", "len(p)"},
 		{"honor_git_replacement_refs", "process.go", "TestWorkspaceUsesLiteralHEAD", "\"GIT_NO_REPLACE_OBJECTS=1\",", ""},
 		{"allow_hidden_index_changes", "workspace.go", "TestWorkspaceRejectsFlagsThatHideChanges", "if tag == \"S\" || tag != strings.ToUpper(tag)", "if (tag == \"S\" || tag != strings.ToUpper(tag)) && false"},
+		{"allow_unrecordable_verification", "policy.go", "TestFixtureRefusesUnrecordableVerification", "!utf8.ValidString(f.Verification) ||", "(!utf8.ValidString(f.Verification) && false) ||"},
 	} {
 		if !passed[mutant.test] {
 			out, err := test(mutant.test, "")

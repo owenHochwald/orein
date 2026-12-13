@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"time"
 
 	"github.com/owenHochwald/orein/internal/harness"
@@ -36,5 +38,18 @@ func (t *fixtureTrace) append(event harness.Event) error {
 	case <-timer.C:
 		t.interrupted = context.Cause(t.ctx)
 		return t.interrupted
+	}
+}
+
+// Diagnostics run after cleanup. A blocked stderr cannot keep the CLI alive.
+func writeFixtureDiagnostic(stderr io.Writer, err error) {
+	done := make(chan struct{})
+	go func() {
+		_, _ = fmt.Fprintln(stderr, err)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(traceFlushGrace):
 	}
 }

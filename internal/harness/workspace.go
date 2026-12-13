@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const gitTimeout = 30 * time.Second
@@ -31,6 +32,9 @@ func OpenWorkspace(ctx context.Context, repository string) (*Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !utf8.ValidString(repo) {
+		return nil, errors.New("trusted fixture path must be valid UTF-8")
+	}
 	root, err := os.MkdirTemp("", "orein-fixture-")
 	if err != nil {
 		return nil, err
@@ -39,6 +43,9 @@ func OpenWorkspace(ctx context.Context, repository string) (*Workspace, error) {
 	canonicalRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, errors.Join(err, os.RemoveAll(root))
+	}
+	if !utf8.ValidString(canonicalRoot) {
+		return nil, errors.Join(errors.New("temporary fixture path must be valid UTF-8"), os.RemoveAll(root))
 	}
 	w := &Workspace{
 		root: canonicalRoot, repo: repo,

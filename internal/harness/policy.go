@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 var ErrDenied = errors.New("action denied")
@@ -37,6 +38,9 @@ func (f FixtureExecution) session(config Config) (FixtureSession, error) {
 	if f.Workspace == nil || f.Workspace.base == "" {
 		return FixtureSession{}, fmt.Errorf("%w: no prepared fixture worktree", ErrDenied)
 	}
+	if !utf8.ValidString(f.Verification) || strings.ContainsRune(f.Verification, 0) {
+		return FixtureSession{}, fmt.Errorf("%w: host verification must be UTF-8 text without NUL", ErrDenied)
+	}
 	return FixtureSession{
 		Repository: f.Workspace.repo, Base: f.Workspace.base, Directory: f.Workspace.dir,
 		Task: config.Task, Check: config.Check, Verification: f.Verification, Limits: config.Limits,
@@ -47,7 +51,7 @@ func (f FixtureExecution) authorize(ctx context.Context, tool ToolName, command 
 	action := Action{Directory: f.Workspace.dir}
 	switch tool {
 	case ToolCheck:
-		if strings.TrimSpace(f.Verification) == "" || strings.ContainsRune(f.Verification, 0) {
+		if strings.TrimSpace(f.Verification) == "" {
 			return Action{}, fmt.Errorf("%w: no host verification command", ErrDenied)
 		}
 		action.Command = f.Verification
