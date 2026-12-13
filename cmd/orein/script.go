@@ -37,6 +37,9 @@ func runScript(ctx context.Context, options runOptions, stdout, stderr io.Writer
 	}
 
 	config := harness.Config{Task: s.Task, Check: s.Check, Limits: harness.DefaultLimits()}
+	encoder := json.NewEncoder(stdout)
+	journal := harness.Journal(func(event harness.Event) error { return encoder.Encode(event) })
+	var trace *fixtureTrace
 	if options.repository != "" {
 		workspace, err := harness.OpenWorkspace(ctx, options.repository)
 		if err != nil {
@@ -44,19 +47,27 @@ func runScript(ctx context.Context, options runOptions, stdout, stderr io.Writer
 		}
 		defer func() {
 			if err := workspace.Close(); err != nil {
-				fmt.Fprintln(stderr, err)
+				if trace == nil || trace.interrupted == nil {
+					fmt.Fprintln(stderr, err)
+				}
 				code = 1
 			}
 		}()
 		config.Fixture = &harness.FixtureExecution{
 			Workspace: workspace, Verification: options.verification, Approve: approveOnTerminal,
 		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, config.Limits.ActiveTime, harness.ErrLimit)
+		defer cancel()
+		trace = &fixtureTrace{ctx: ctx, encoder: encoder}
+		journal = trace.append
 	}
-	encoder := json.NewEncoder(stdout)
-	outcome, err := harness.Run(ctx, config, harness.ScriptedModel(s.Turns), harness.ScriptedRunner(s.Results), func(event harness.Event) error {
-		return encoder.Encode(event)
-	})
+	outcome, err := harness.Run(ctx, config, harness.ScriptedModel(s.Turns), harness.ScriptedRunner(s.Results), journal)
 	if err != nil {
+		if trace != nil && trace.interrupted != nil {
+			// Stderr may share the blocked stdout pipe.
+			return runExitCode(trace.interrupted)
+		}
 		return runFailure(stderr, err)
 	}
 	if outcome.LastCheck != nil && outcome.LastCheck.ExitCode != 0 {
@@ -67,6 +78,10 @@ func runScript(ctx context.Context, options runOptions, stdout, stderr io.Writer
 
 func runFailure(stderr io.Writer, err error) int {
 	fmt.Fprintln(stderr, err)
+	return runExitCode(err)
+}
+
+func runExitCode(err error) int {
 	switch {
 	case errors.Is(err, context.Canceled):
 		return 130

@@ -2,16 +2,34 @@ package acceptance
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/owenHochwald/orein/test/fixture"
 )
+
+type fixtureEvent struct {
+	Kind    string
+	Session struct{ Base, Directory, Verification string }
+	Action  struct{ Command, Directory string }
+	Result  struct {
+		CallID string `json:"call_id"`
+		Error  string
+		Check  struct {
+			ExitCode int `json:"exit_code"`
+			Output   string
+			Stderr   string
+		}
+	}
+}
 
 func TestNoninteractiveBashDenied(t *testing.T) {
 	bin := buildCLI(t)
@@ -73,19 +91,6 @@ printf 'stderr marker' >&2`
 		t.Fatalf("want unverified finish, got %v, stdout %s, stderr %s", err, out, &stderr)
 	}
 
-	type fixtureEvent struct {
-		Kind    string
-		Session struct{ Base, Directory, Verification string }
-		Action  struct{ Command, Directory string }
-		Result  struct {
-			CallID string `json:"call_id"`
-			Check  struct {
-				ExitCode int `json:"exit_code"`
-				Output   string
-				Stderr   string
-			}
-		}
-	}
 	var events []fixtureEvent
 	for _, line := range bytes.Split(bytes.TrimSpace(out), []byte("\n")) {
 		var event fixtureEvent
@@ -119,6 +124,153 @@ printf 'stderr marker' >&2`
 		repo.Git(t, "worktree", "list", "--porcelain") != registered {
 		t.Fatalf("source checkout changed: %q, %v", data, err)
 	}
+}
+
+func TestInterruptedVerificationCleansFixture(t *testing.T) {
+	bin := buildCLI(t)
+	repo := fixture.NewRepo(t)
+	registered := repo.Git(t, "worktree", "list", "--porcelain")
+	cmd := repo.Command(bin, "run", "--script", "../fixtures/failed-check.json", "--trusted-fixture", repo.Dir,
+		"--check", "printf interrupted > counter.txt; exec sleep 20")
+	cmd.Env = append(cmd.Env, "TMPDIR="+t.TempDir())
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := startFixtureCLI(t, cmd)
+
+	trace := json.NewDecoder(stdout)
+	readEvent := func(kind string) fixtureEvent {
+		t.Helper()
+		var event fixtureEvent
+		if err := trace.Decode(&event); err != nil || event.Kind != kind {
+			t.Fatalf("want %q event, got %+v, %v", kind, event, err)
+		}
+		return event
+	}
+	dir := readEvent("session").Session.Directory
+	if dir == "" {
+		t.Fatal("session did not record the worktree")
+	}
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if data, err := os.ReadFile(filepath.Join(dir, "counter.txt")); err == nil && string(data) == "interrupted" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("verification did not write to the worktree")
+		case <-ticker.C:
+		}
+	}
+	if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	readEvent("turn")
+	readEvent("intent")
+	result := readEvent("result").Result
+	if result.CallID != "retry-1" || result.Error != context.Canceled.Error() {
+		t.Fatalf("want canceled verification result, got %+v", result)
+	}
+	if err := trace.Decode(new(fixtureEvent)); !errors.Is(err, io.EOF) {
+		t.Fatalf("want end of trace after cancellation, got %v", err)
+	}
+	err = cmd.Wait()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 130 {
+		t.Fatalf("want interruption (exit 130), got %v, stderr %s", err, &stderr)
+	}
+	if _, err := os.Stat(filepath.Dir(dir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("temporary fixture directory remains: %v", err)
+	}
+	if after := repo.Git(t, "worktree", "list", "--porcelain"); after != registered {
+		t.Fatalf("worktree registration changed: before %q, after %q", registered, after)
+	}
+	data, err := os.ReadFile(filepath.Join(repo.Dir, "counter.txt"))
+	if err != nil || string(data) != "original\n" {
+		t.Fatalf("original checkout changed: %q, %v", data, err)
+	}
+}
+
+func TestInterruptedFixtureCleansUpWithStalledTrace(t *testing.T) {
+	bin := buildCLI(t)
+	repo := fixture.NewRepo(t)
+	registered := repo.Git(t, "worktree", "list", "--porcelain")
+	script := filepath.Join(t.TempDir(), "large-session.json")
+	data := `{"task":"` + strings.Repeat("x", 768<<10) + `","check":"fixture","turns":[{}]}`
+	if err := os.WriteFile(script, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	cmd := repo.Command(bin, "run", "--script", script, "--trusted-fixture", repo.Dir)
+	cmd.Env = append(cmd.Env, "TMPDIR="+tmp)
+
+	trace, sink, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer trace.Close()
+	defer sink.Close()
+	cmd.Stdout, cmd.Stderr = sink, sink
+	ctx := startFixtureCLI(t, cmd)
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deadline, _ := ctx.Deadline()
+	if err := trace.SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := trace.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Let the poller wait for the first trace write without draining the pipe.
+	waiting := false
+	if err := raw.Read(func(uintptr) bool {
+		ready := waiting
+		waiting = true
+		return ready
+	}); err != nil {
+		t.Fatalf("wait for the session trace: %v", err)
+	}
+	if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	err = cmd.Wait()
+	if ctx.Err() != nil {
+		t.Fatal("interrupted fixture did not exit while its output pipe was stalled")
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 130 {
+		t.Fatalf("want interruption (exit 130), got %v", err)
+	}
+	if entries, err := os.ReadDir(tmp); err != nil || len(entries) != 0 {
+		t.Fatalf("temporary fixture directory remains: %v, %v", entries, err)
+	}
+	if after := repo.Git(t, "worktree", "list", "--porcelain"); after != registered {
+		t.Fatalf("worktree registration changed: before %q, after %q", registered, after)
+	}
+}
+
+func startFixtureCLI(t *testing.T, cmd *exec.Cmd) context.Context {
+	t.Helper()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	stop := context.AfterFunc(ctx, func() { _ = cmd.Process.Kill() })
+	t.Cleanup(func() {
+		stop()
+		cancel()
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	return ctx
 }
 
 func TestDirtyCheckoutRejected(t *testing.T) {

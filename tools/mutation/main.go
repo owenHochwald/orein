@@ -50,6 +50,8 @@ func run() error {
 		{"ignore_declined_bash", "policy.go", "TestFixturePolicyBeforeEffect", "f.Approve(ctx, action); err != nil", "f.Approve(ctx, action); err != nil && false"},
 		{"allow_dirty_fixture", "workspace.go", "TestWorkspaceRefusesDirtyCheckout", "if status != \"\"", "if status != \"\" && false"},
 		{"unbounded_process_capture", "process.go", "TestProcessBoundsBothStreams", "min(len(p), outputLimit-len(c.data))", "len(p)"},
+		{"honor_git_replacement_refs", "process.go", "TestWorkspaceUsesLiteralHEAD", "\"GIT_NO_REPLACE_OBJECTS=1\",", ""},
+		{"allow_hidden_index_changes", "workspace.go", "TestWorkspaceRejectsFlagsThatHideChanges", "if tag == \"S\" || tag != strings.ToUpper(tag)", "if (tag == \"S\" || tag != strings.ToUpper(tag)) && false"},
 	} {
 		if !passed[mutant.test] {
 			out, err := test(mutant.test, "")

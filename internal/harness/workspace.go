@@ -83,13 +83,17 @@ func (w *Workspace) prepare(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	index, err := w.git(ctx, "ls-files", "--stage", "-z")
+	index, err := w.git(ctx, "ls-files", "-v", "--stage", "-z")
 	if err != nil {
 		return err
 	}
 	for _, entry := range strings.Split(index, "\x00") {
-		if strings.HasPrefix(entry, "160000 ") {
+		tag, details, _ := strings.Cut(entry, " ")
+		if strings.HasPrefix(details, "160000 ") {
 			return errors.New("trusted fixtures with submodules are unsupported")
+		}
+		if tag == "S" || tag != strings.ToUpper(tag) {
+			return errors.New("trusted fixture has index flags that can hide tracked changes")
 		}
 	}
 	status, err := w.git(ctx, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
