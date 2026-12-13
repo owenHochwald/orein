@@ -2,7 +2,7 @@
 
 Owen + rein. A tiny Go coding harness for learning how little runtime a capable model actually needs.
 
-**Status:** The CLI runs an offline scripted model with fake checks by default. It also supports approved local execution against synthetic Git fixtures on Linux and macOS.
+**Status:** The CLI runs an offline scripted model with fake checks by default. It also supports approved local execution against synthetic Git fixtures on Linux and macOS, with one opt-in model provider.
 
 ```sh
 go run ./cmd/orein run --script test/fixtures/failed-check.json
@@ -20,6 +20,15 @@ orein run --script test/fixtures/failed-check.json \
 The fixture mode checks out the source HEAD in a temporary detached worktree and emits a session event with its base and configuration. The host's `--check` command authorizes only the script's named `check` operation. A scripted `bash` call with `{"command":"..."}` requires a fresh foreground-terminal approval for its exact command and worktree directory. Without a terminal, Bash proposals are denied even if their command matches `--check`.
 
 The worktree is a separate checkout, **not a sandbox**. Use only synthetic, trusted local repositories and commands. The runner gives each command a temporary HOME, a minimal environment, closed stdin, and a 64 KiB capture limit per stream. It cancels processes that remain in the command's group. A command still has the user's filesystem and network access, and can deliberately leave its process group. The CLI removes the worktree after the run, including its changes. The trace remains on stdout.
+
+## OpenAI provider
+
+```sh
+orein run --openai --task 'Inspect the synthetic retry fixture' \
+  --trusted-fixture /path/to/clean/synthetic-fixture --check 'cat counter.txt'
+```
+
+This opt-in mode requires `OPENAI_API_KEY` in the parent environment and uses `gpt-6.2-sol` through the OpenAI Responses API. It sends the task and tool observations to OpenAI. Use synthetic inputs and output. The adapter disables response storage in the request and keeps continuation items in memory. The parent uses the credential for HTTP authorization, and fixture subprocesses receive the same minimal environment as scripted fixture runs. Bash still requires foreground approval for each action, and `--check` grants only the named verification. Tests use an in-process fake HTTP transport. [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
 
 ## First build
 

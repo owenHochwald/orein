@@ -20,3 +20,8 @@ Feature: Run Orein offline
     Then the exit code is 1
     And the output contains "action denied"
     And the fixture counter is unchanged
+
+  Scenario: Opting into OpenAI requires a configured parent
+    When I select the OpenAI provider with no credential in the parent
+    Then the exit code is 1
+    And the output contains "OPENAI_API_KEY is required"
