@@ -19,10 +19,10 @@ func main() {
 	}
 }
 
-func test(overlay string) ([]byte, error) {
+func test(name, overlay string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	args := []string{"test", "-count=1", "-json", "-timeout=30s", "-run", "^TestBudgetBoundaries$"}
+	args := []string{"test", "-count=1", "-json", "-timeout=30s", "-run", "^" + name + "$"}
 	if overlay != "" {
 		args = append(args, "-overlay="+overlay)
 	}
@@ -34,27 +34,34 @@ func test(overlay string) ([]byte, error) {
 }
 
 func run() error {
-	out, err := test("")
-	if err != nil || !hasEvent(out, "pass") {
-		return fmt.Errorf("baseline failed or test did not run: %v\n%s", err, out)
-	}
-	src, err := filepath.Abs("internal/harness/budget.go")
-	if err != nil {
-		return err
-	}
-	original, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
 	dir, err := os.MkdirTemp("", "orein-mutants-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	for _, mutant := range []struct{ name, before, after string }{
-		{"reject_last_turn", "b.remaining == 0", "b.remaining <= 1"},
-		{"never_spend_turn", "b.remaining--", "b.remaining += 0"},
+	passed := make(map[string]bool)
+	for _, mutant := range []struct{ name, file, test, before, after string }{
+		{"reject_last_turn", "budget.go", "TestBudgetBoundaries", "b.remaining == 0", "b.remaining <= 1"},
+		{"never_spend_turn", "budget.go", "TestBudgetBoundaries", "b.remaining--", "b.remaining += 0"},
+		{"never_spend_calls", "run.go", "TestRunBudgets", "calls -= uint(len(turn.Calls))", "calls -= 0"},
+		{"allow_duplicate_id", "run.go", "TestRunRejectsInvalidTurnBeforeDispatch", "ids[call.ID]; seen", "ids[call.ID]; seen && false"},
+		{"dispatch_after_intent_error", "run.go", "TestRunJournalFailureStopsEffects", "Event{Kind: EventIntent, Call: &call}); err != nil", "Event{Kind: EventIntent, Call: &call}); err != nil && false"},
 	} {
+		if !passed[mutant.test] {
+			out, err := test(mutant.test, "")
+			if err != nil || !hasEvent(out, "pass", mutant.test) {
+				return fmt.Errorf("baseline failed or %s did not run: %v\n%s", mutant.test, err, out)
+			}
+			passed[mutant.test] = true
+		}
+		src, err := filepath.Abs(filepath.Join("internal/harness", mutant.file))
+		if err != nil {
+			return err
+		}
+		original, err := os.ReadFile(src)
+		if err != nil {
+			return err
+		}
 		if strings.Count(string(original), mutant.before) != 1 {
 			return fmt.Errorf("%s: stale mutation anchor", mutant.name)
 		}
@@ -71,11 +78,12 @@ func run() error {
 		if err := os.WriteFile(overlay, mapping, 0o600); err != nil {
 			return err
 		}
-		out, err := test(overlay)
+		out, err := test(mutant.test, overlay)
 		if err == nil {
 			return fmt.Errorf("mutant survived: %s", mutant.name)
 		}
-		if _, ok := err.(*exec.ExitError); !ok || !hasEvent(out, "fail") {
+		if _, ok := err.(*exec.ExitError); !ok || hasEvent(out, "build-fail", "") ||
+			strings.Contains(string(out), "panic:") || !hasEvent(out, "fail", mutant.test) {
 			return fmt.Errorf("invalid mutation result for %s: %w\n%s", mutant.name, err, out)
 		}
 		fmt.Println("killed:", mutant.name)
@@ -83,10 +91,10 @@ func run() error {
 	return nil
 }
 
-func hasEvent(out []byte, action string) bool {
+func hasEvent(out []byte, action, test string) bool {
 	for _, line := range strings.Split(string(out), "\n") {
 		var e struct{ Action, Test string }
-		if json.Unmarshal([]byte(line), &e) == nil && e.Action == action && e.Test == "TestBudgetBoundaries" {
+		if json.Unmarshal([]byte(line), &e) == nil && e.Action == action && e.Test == test {
 			return true
 		}
 	}

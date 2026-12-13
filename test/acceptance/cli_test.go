@@ -38,3 +38,30 @@ func TestCLI(t *testing.T) {
 		})
 	}
 }
+
+func TestScriptedRun(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "orein")
+	if out, err := exec.Command("go", "build", "-o", bin, "../../cmd/orein").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	out, err := exec.Command(bin, "run", "--script", "../fixtures/failed-check.json").Output()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 3 {
+		t.Fatalf("want check-failed exit 3, got %v, stdout %s", err, out)
+	}
+	want := []string{
+		`"kind":"turn","turn":{"text":"Run the retry counter check."`,
+		`"kind":"intent","call":{"id":"retry-1"`,
+		`"kind":"result","result":{"call_id":"retry-1","check":{"exit_code":1,"output":"first-attempt success counted as a retry"}}`,
+		`"kind":"turn","turn":{"text":"The retry counter check failed."`,
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != len(want) {
+		t.Fatalf("want %d events, got %s", len(want), out)
+	}
+	for i, fragment := range want {
+		if !strings.Contains(lines[i], fragment) {
+			t.Errorf("event %d = %s, want %s", i, lines[i], fragment)
+		}
+	}
+}
