@@ -56,6 +56,7 @@ func run() error {
 		{"ignore_provider_retry_limit", "openai_http.go", "TestOpenAIBoundsTransientRetries", "attempt >= openAIMaxAttempts", "attempt > openAIMaxAttempts"},
 		{"allow_duplicate_provider_call", "openai.go", "TestOpenAIRejectsInvalidTurns", "if seen[call.ID]", "if seen[call.ID] && false"},
 		{"pair_provider_result_with_response_id", "openai.go", "TestOpenAIOrderedContinuation", "CallID: result.CallID, Output:", "CallID: previous.id, Output:"},
+		{"enable_verbose_header_transport", "openai.go", "TestOpenAIProductionTransportUsesHTTP1", "protocols.SetHTTP1(true)", "protocols.SetHTTP1(true)\n\t\tprotocols.SetHTTP2(true)"},
 	} {
 		if !passed[mutant.test] {
 			out, err := test(mutant.test, "")

@@ -91,6 +91,18 @@ func openAITestRequest() Request {
 	return Request{Task: "Check retries", Check: "retry-counter", MaxOutputTokens: 256}
 }
 
+func TestOpenAIProductionTransportUsesHTTP1(t *testing.T) {
+	model := newOpenAIModel("", nil)
+	transport, ok := model.client.Transport.(*http.Transport)
+	if !ok || transport.Protocols == nil {
+		t.Fatal("provider must configure its production HTTP protocols explicitly")
+	}
+	protocols := transport.Protocols
+	if !protocols.HTTP1() || protocols.HTTP2() || protocols.UnencryptedHTTP2() {
+		t.Fatalf("provider must use HTTP/1 to keep Authorization out of HTTP/2 debug logs, got %v", protocols)
+	}
+}
+
 func TestOpenAIOrderedContinuation(t *testing.T) {
 	first := completeOpenAIResponse("resp_first",
 		strings.Join([]string{openAIExampleReasoning, openAIExampleText, openAIExampleCheck, openAIExampleFinish, openAIExampleBash}, ","),

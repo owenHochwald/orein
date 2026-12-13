@@ -44,6 +44,17 @@ type openAITurn struct {
 }
 
 func newOpenAIModel(apiKey string, transport http.RoundTripper) *openAIModel {
+	if transport == nil {
+		// Go's optional verbose HTTP/2 tracing logs authorization headers.
+		protocols := new(http.Protocols)
+		protocols.SetHTTP1(true)
+		transport = &http.Transport{
+			Proxy:               http.ProxyFromEnvironment,
+			Protocols:           protocols,
+			TLSHandshakeTimeout: 10 * time.Second,
+			IdleConnTimeout:     90 * time.Second,
+		}
+	}
 	return &openAIModel{
 		apiKey: apiKey,
 		client: &http.Client{
