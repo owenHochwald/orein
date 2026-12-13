@@ -53,6 +53,9 @@ func run() error {
 		{"honor_git_replacement_refs", "process.go", "TestWorkspaceUsesLiteralHEAD", "\"GIT_NO_REPLACE_OBJECTS=1\",", ""},
 		{"allow_hidden_index_changes", "workspace.go", "TestWorkspaceRejectsFlagsThatHideChanges", "if tag == \"S\" || tag != strings.ToUpper(tag)", "if (tag == \"S\" || tag != strings.ToUpper(tag)) && false"},
 		{"allow_unrecordable_verification", "policy.go", "TestFixtureRefusesUnrecordableVerification", "!utf8.ValidString(f.Verification) ||", "(!utf8.ValidString(f.Verification) && false) ||"},
+		{"ignore_provider_retry_limit", "openai_http.go", "TestOpenAIBoundsTransientRetries", "attempt >= openAIMaxAttempts", "attempt > openAIMaxAttempts"},
+		{"allow_duplicate_provider_call", "openai.go", "TestOpenAIRejectsInvalidTurns", "if seen[call.ID]", "if seen[call.ID] && false"},
+		{"pair_provider_result_with_response_id", "openai.go", "TestOpenAIOrderedContinuation", "CallID: result.CallID, Output:", "CallID: previous.id, Output:"},
 	} {
 		if !passed[mutant.test] {
 			out, err := test(mutant.test, "")

@@ -14,6 +14,7 @@ type Model interface {
 type Request struct {
 	Task            string
 	Check           string
+	BashAvailable   bool
 	MaxOutputTokens uint
 	History         []Exchange
 }
@@ -24,9 +25,10 @@ type Exchange struct {
 }
 
 type Turn struct {
-	Text  string `json:"text"`
-	Calls []Call `json:"calls,omitempty"`
-	Usage *Usage `json:"usage"` // nil means usage is unknown.
+	ResponseID string `json:"response_id,omitempty"`
+	Text       string `json:"text"`
+	Calls      []Call `json:"calls,omitempty"`
+	Usage      *Usage `json:"usage"` // nil means usage is unknown.
 }
 
 type Usage struct {

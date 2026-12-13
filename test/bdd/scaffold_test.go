@@ -44,6 +44,11 @@ func TestFeatures(t *testing.T) {
 			sc.Step(`^I run the retry-counter script$`, func() error {
 				return invoke("run", "--script", "../fixtures/failed-check.json")
 			})
+			sc.Step(`^I select the OpenAI provider with no credential in the parent$`, func() error {
+				cmd := exec.Command(bin, "run", "--openai", "--task", "Inspect the fixture", "--trusted-fixture", t.TempDir())
+				cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir()}
+				return invokeCommand(cmd)
+			})
 			var repo fixture.Repo
 			sc.Step(`^I run a fixture Bash proposal without a terminal$`, func() error {
 				repo = fixture.NewRepo(t)

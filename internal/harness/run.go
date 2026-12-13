@@ -36,6 +36,7 @@ func DefaultLimits() Limits {
 type Config struct {
 	Task    string
 	Check   string
+	ModelID string
 	Limits  Limits
 	Fixture *FixtureExecution
 }
@@ -105,7 +106,8 @@ func Run(ctx context.Context, config Config, model Model, runner Runner, journal
 		}
 		turn, err := model.Next(ctx, Request{
 			Task: config.Task, Check: config.Check, MaxOutputTokens: allowance,
-			History: cloneHistory(history),
+			BashAvailable: fixture != nil,
+			History:       cloneHistory(history),
 		})
 		if cause := context.Cause(ctx); cause != nil {
 			return outcome, cause

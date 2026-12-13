@@ -25,11 +25,13 @@ type script struct {
 
 type runOptions struct {
 	script       string
+	openAI       bool
+	task         string
 	repository   string
 	verification string
 }
 
-func runScript(ctx context.Context, options runOptions, stdout, stderr io.Writer) (code int) {
+func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) (code int) {
 	var failure error
 	defer func() {
 		if failure == nil {
@@ -41,13 +43,34 @@ func runScript(ctx context.Context, options runOptions, stdout, stderr io.Writer
 			writeFixtureDiagnostic(stderr, failure)
 		}
 	}()
-	s, err := readScript(options.script)
-	if err != nil {
-		failure = fmt.Errorf("script: %w", err)
-		return 1
+	config := harness.Config{Limits: harness.DefaultLimits()}
+	var model harness.Model
+	var runner harness.Runner
+	if options.openAI {
+		if !utf8.ValidString(options.task) {
+			failure = errors.New("task must be valid UTF-8")
+			return 1
+		}
+		var err error
+		model, err = harness.NewOpenAI(os.Getenv("OPENAI_API_KEY"))
+		if err != nil {
+			failure = err
+			return 1
+		}
+		config.Task, config.ModelID = options.task, harness.OpenAIModelID
+		if options.verification != "" {
+			config.Check = "verification"
+		}
+	} else {
+		s, err := readScript(options.script)
+		if err != nil {
+			failure = fmt.Errorf("script: %w", err)
+			return 1
+		}
+		config.Task, config.Check = s.Task, s.Check
+		model, runner = harness.ScriptedModel(s.Turns), harness.ScriptedRunner(s.Results)
 	}
 
-	config := harness.Config{Task: s.Task, Check: s.Check, Limits: harness.DefaultLimits()}
 	encoder := json.NewEncoder(stdout)
 	journal := harness.Journal(func(event harness.Event) error { return encoder.Encode(event) })
 	var trace *fixtureTrace
@@ -74,7 +97,7 @@ func runScript(ctx context.Context, options runOptions, stdout, stderr io.Writer
 		trace = &fixtureTrace{ctx: ctx, encoder: encoder}
 		journal = trace.append
 	}
-	outcome, err := harness.Run(ctx, config, harness.ScriptedModel(s.Turns), harness.ScriptedRunner(s.Results), journal)
+	outcome, err := harness.Run(ctx, config, model, runner, journal)
 	if err != nil {
 		if trace != nil && trace.interrupted != nil {
 			// Stderr may share the blocked stdout pipe.
