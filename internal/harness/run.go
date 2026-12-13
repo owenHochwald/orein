@@ -49,23 +49,28 @@ type Outcome struct {
 type EventKind string
 
 const (
-	EventStart   EventKind = "start"
-	EventSession EventKind = "session"
-	EventTurn    EventKind = "turn"
-	EventIntent  EventKind = "intent"
-	EventResult  EventKind = "result"
-	EventEnd     EventKind = "end"
+	EventStart        EventKind = "start"
+	EventSession      EventKind = "session"
+	EventTurn         EventKind = "turn"
+	EventIntent       EventKind = "intent"
+	EventResult       EventKind = "result"
+	EventCandidate    EventKind = "candidate"
+	EventVerifyIntent EventKind = "verify_intent"
+	EventVerification EventKind = "verification"
+	EventEnd          EventKind = "end"
 )
 
 type Event struct {
-	Kind    EventKind       `json:"kind"`
-	Start   *JournalStart   `json:"start,omitempty"`
-	Session *FixtureSession `json:"session,omitempty"`
-	Turn    *Turn           `json:"turn,omitempty"`
-	Call    *Call           `json:"call,omitempty"`
-	Action  *Action         `json:"action,omitempty"`
-	Result  *Result         `json:"result,omitempty"`
-	End     *JournalEnd     `json:"end,omitempty"`
+	Kind         EventKind              `json:"kind"`
+	Start        *JournalStart          `json:"start,omitempty"`
+	Session      *FixtureSession        `json:"session,omitempty"`
+	Turn         *Turn                  `json:"turn,omitempty"`
+	Call         *Call                  `json:"call,omitempty"`
+	Action       *Action                `json:"action,omitempty"`
+	Result       *Result                `json:"result,omitempty"`
+	Candidate    *Candidate             `json:"candidate,omitempty"`
+	Verification *CandidateVerification `json:"verification,omitempty"`
+	End          *JournalEnd            `json:"end,omitempty"`
 }
 
 // Journal appends events synchronously in run order. An error stops the run.

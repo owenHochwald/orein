@@ -7,11 +7,12 @@ import (
 )
 
 type JournalStart struct {
-	Task    string `json:"task"`
-	Check   string `json:"check"`
-	ModelID string `json:"model_id,omitempty"`
-	Limits  Limits `json:"limits"`
-	Fixture bool   `json:"fixture"`
+	Task      string `json:"task"`
+	Check     string `json:"check"`
+	ModelID   string `json:"model_id,omitempty"`
+	Limits    Limits `json:"limits"`
+	Fixture   bool   `json:"fixture"`
+	Candidate bool   `json:"candidate,omitempty"`
 }
 
 type JournalEnd struct {
@@ -34,15 +35,17 @@ type Recovery struct {
 }
 
 type journalState struct {
-	start     *JournalStart
-	session   *FixtureSession
-	turn      *Turn
-	nextCall  int
-	ids       map[string]struct{}
-	pending   *PendingIntent
-	end       *JournalEnd
-	stopped   bool
-	checkExit int
+	start        *JournalStart
+	session      *FixtureSession
+	turn         *Turn
+	nextCall     int
+	ids          map[string]struct{}
+	pending      *PendingIntent
+	end          *JournalEnd
+	stopped      bool
+	checkExit    int
+	candidate    *Candidate
+	verification *CandidateVerification
 }
 
 // accept validates the trace in the same order the host authorizes effects.
@@ -86,7 +89,7 @@ func (s *journalState) accept(e Event) error {
 		}
 		s.pending = &PendingIntent{CallID: want.ID, Tool: want.Name, Action: e.Action}
 	case EventResult:
-		if e.Result == nil || s.pending == nil || e.Result.CallID != s.pending.CallID || !matchesResult(s.pending.Tool, e.Result) {
+		if e.Result == nil || s.pending == nil || s.candidate != nil || e.Result.CallID != s.pending.CallID || !matchesResult(s.pending.Tool, e.Result) {
 			return errors.New("result does not match the pending intent")
 		}
 		if e.Result.Check != nil {
@@ -95,6 +98,28 @@ func (s *journalState) accept(e Event) error {
 		s.stopped = e.Result.Error != ""
 		s.pending = nil
 		s.nextCall++
+	case EventCandidate:
+		if e.Candidate == nil || s.session == nil || !s.start.Candidate || s.candidate != nil ||
+			s.turn == nil || len(s.turn.Calls) != 0 || e.Candidate.validate() != nil {
+			return errors.New("invalid candidate or patch digest")
+		}
+		s.candidate = e.Candidate
+	case EventVerifyIntent:
+		if s.candidate == nil || s.pending != nil || s.verification != nil || e.Verification == nil ||
+			e.Verification.Digest != s.candidate.Digest || e.Verification.Result != nil || e.Verification.Error != "" ||
+			e.Action == nil || strings.TrimSpace(s.session.Verification) == "" ||
+			e.Action.Command != s.session.Verification || e.Action.Directory == "" ||
+			e.Action.Directory == s.session.Directory || e.Action.Directory == s.session.Repository {
+			return errors.New("invalid candidate verification intent")
+		}
+		s.pending = &PendingIntent{CallID: "candidate-verification", Tool: ToolCheck, Action: e.Action}
+	case EventVerification:
+		if s.candidate == nil || s.pending == nil || e.Verification == nil ||
+			e.Verification.Digest != s.candidate.Digest || (e.Verification.Result == nil && e.Verification.Error == "") {
+			return errors.New("verification does not match the candidate")
+		}
+		s.verification = e.Verification
+		s.pending = nil
 	case EventEnd:
 		if e.End == nil || s.pending != nil || !s.validExit(e.End.ExitCode) {
 			return errors.New("invalid journal end")
@@ -108,12 +133,12 @@ func (s *journalState) accept(e Event) error {
 
 func singleJournalPayload(e Event) bool {
 	count := 0
-	for _, exists := range []bool{e.Start != nil, e.Session != nil, e.Turn != nil, e.Call != nil, e.Result != nil, e.End != nil} {
+	for _, exists := range []bool{e.Start != nil, e.Session != nil, e.Turn != nil, e.Call != nil, e.Result != nil, e.Candidate != nil, e.Verification != nil, e.End != nil} {
 		if exists {
 			count++
 		}
 	}
-	return count == 1 && (e.Action == nil || e.Kind == EventIntent)
+	return count == 1 && (e.Action == nil || e.Kind == EventIntent || e.Kind == EventVerifyIntent)
 }
 
 func (s *journalState) matchesAction(call Call, action *Action) bool {
@@ -142,6 +167,15 @@ func matchesResult(tool ToolName, result *Result) bool {
 }
 
 func (s *journalState) validExit(code int) bool {
+	if s.candidate != nil {
+		switch code {
+		case 0, 3:
+			v := s.verification
+			return v != nil && v.Error == "" && v.Result != nil && (code == 0) == (v.Result.ExitCode == 0)
+		case 2:
+			return s.verification == nil
+		}
+	}
 	switch code {
 	case 1, 4, 130:
 		return true
@@ -162,7 +196,7 @@ func (s *journalState) recovery() Recovery {
 	} else if s.end != nil {
 		view.ExitCode = &s.end.ExitCode
 		switch s.end.ExitCode {
-		case 2, 3:
+		case 0, 2, 3:
 			view.Status = "finished"
 		case 130:
 			view.Status = "interrupted"

@@ -21,11 +21,29 @@ type Workspace struct {
 	base      string
 	gitDir    string
 	gitCommon string
+	linked    bool
 }
 
 // OpenWorkspace checks out the recorded HEAD of a trusted local fixture.
 // The linked worktree separates ordinary edits from the source checkout.
 func OpenWorkspace(ctx context.Context, repository string) (*Workspace, error) {
+	w, err := newWorkspace(repository)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	if err := w.inspectCheckout(ctx); err != nil {
+		return nil, errors.Join(err, w.Close())
+	}
+	w.linked = true
+	if _, err := w.git(ctx, "worktree", "add", "--detach", "--", w.dir, w.base); err != nil {
+		return nil, errors.Join(err, w.Close())
+	}
+	return w, nil
+}
+
+func newWorkspace(repository string) (*Workspace, error) {
 	repo, err := filepath.Abs(repository)
 	if err != nil {
 		return nil, err
@@ -37,7 +55,22 @@ func OpenWorkspace(ctx context.Context, repository string) (*Workspace, error) {
 	if !utf8.ValidString(repo) {
 		return nil, errors.New("trusted fixture path must be valid UTF-8")
 	}
-	root, err := os.MkdirTemp("", "orein-fixture-")
+	parent, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return nil, err
+	}
+	parent, err = filepath.EvalSymlinks(parent)
+	if err != nil {
+		return nil, err
+	}
+	inside, err := withinAnyDirectory(parent, repo)
+	if err != nil {
+		return nil, err
+	}
+	if inside {
+		return nil, errors.New("temporary workspace must be outside the source checkout")
+	}
+	root, err := os.MkdirTemp(parent, "orein-fixture-")
 	if err != nil {
 		return nil, err
 	}
@@ -54,18 +87,13 @@ func OpenWorkspace(ctx context.Context, repository string) (*Workspace, error) {
 		dir:  filepath.Join(canonicalRoot, "worktree"),
 		home: filepath.Join(canonicalRoot, "home"),
 	}
-	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
-	defer cancel()
-	if err := w.prepare(ctx); err != nil {
+	if err := os.Mkdir(w.home, 0o700); err != nil {
 		return nil, errors.Join(err, w.Close())
 	}
 	return w, nil
 }
 
-func (w *Workspace) prepare(ctx context.Context) error {
-	if err := os.Mkdir(w.home, 0o700); err != nil {
-		return err
-	}
+func (w *Workspace) inspectCheckout(ctx context.Context) error {
 	top, err := w.git(ctx, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return err
@@ -126,15 +154,21 @@ func (w *Workspace) prepare(ctx context.Context) error {
 		return errors.New("dirty checkout: trusted fixture must be clean")
 	}
 	w.base = strings.TrimSuffix(base, "\n")
-	_, err = w.git(ctx, "worktree", "add", "--detach", "--", w.dir, w.base)
-	return err
+	return nil
 }
 
 func (w *Workspace) Close() error {
 	// A canceled run still gets an independent, bounded cleanup attempt.
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
-	if w.base != "" {
+	if w.linked {
+		dir, err := filepath.EvalSymlinks(w.dir)
+		if err == nil && dir != w.dir {
+			return fmt.Errorf("cannot remove redirected temporary worktree %q", w.dir)
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 		list, err := w.git(ctx, "worktree", "list", "--porcelain", "-z")
 		if err != nil {
 			return fmt.Errorf("inspect temporary worktree %q: %w", w.dir, err)
@@ -153,14 +187,18 @@ func (w *Workspace) Close() error {
 
 func (w *Workspace) git(ctx context.Context, args ...string) (string, error) {
 	result, err := w.gitProcess(ctx, args...)
+	return gitOutput(args[0], result, err)
+}
+
+func gitOutput(operation string, result CommandResult, err error) (string, error) {
 	if err != nil {
-		return "", fmt.Errorf("git %s: %w", args[0], err)
+		return "", fmt.Errorf("git %s: %w", operation, err)
 	}
 	if result.ExitCode != 0 {
-		return "", fmt.Errorf("git %s: exit %d: %q", args[0], result.ExitCode, result.Stderr)
+		return "", fmt.Errorf("git %s: exit %d: %q", operation, result.ExitCode, result.Stderr)
 	}
 	if result.OutputTruncated {
-		return "", fmt.Errorf("git %s: output exceeded capture limit", args[0])
+		return "", fmt.Errorf("git %s: output exceeded capture limit", operation)
 	}
 	return result.Output, nil
 }
@@ -170,9 +208,36 @@ func (w *Workspace) gitProcess(ctx context.Context, args ...string) (CommandResu
 		"--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
 		"-c", "submodule.recurse=false",
 	}
-	return runProcess(ctx, w.repo, localEnv(w.home), "/usr/bin/git", append(options, args...)...)
+	return runGitProcess(ctx, w.repo, w.home, append(options, args...)...)
 }
 
 func (w *Workspace) bash(ctx context.Context, action Action) (CommandResult, error) {
 	return runProcess(ctx, action.Directory, localEnv(w.home), "/bin/bash", "--noprofile", "--norc", "-c", action.Command)
+}
+
+// Paths have been resolved beforehand. Compare directory identities to handle
+// case aliases on filesystems where spelling alone cannot identify a root.
+func withinAnyDirectory(path string, protected ...string) (bool, error) {
+	var roots []os.FileInfo
+	for _, root := range protected {
+		info, err := os.Stat(root)
+		if err != nil {
+			return false, err
+		}
+		roots = append(roots, info)
+	}
+	for ancestor := path; ; ancestor = filepath.Dir(ancestor) {
+		info, err := os.Stat(ancestor)
+		if err != nil {
+			return false, err
+		}
+		for _, root := range roots {
+			if os.SameFile(info, root) {
+				return true, nil
+			}
+		}
+		if ancestor == filepath.Dir(ancestor) {
+			return false, nil
+		}
+	}
 }
