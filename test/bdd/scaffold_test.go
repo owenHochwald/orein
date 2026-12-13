@@ -20,8 +20,8 @@ func TestFeatures(t *testing.T) {
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
 			var code int
 			var output string
-			sc.Step(`^I invoke Orein with "([^"]*)"$`, func(arg string) error {
-				b, err := exec.Command(bin, arg).CombinedOutput()
+			invoke := func(args ...string) error {
+				b, err := exec.Command(bin, args...).CombinedOutput()
 				output, code = string(b), 0
 				if err == nil {
 					return nil
@@ -32,6 +32,12 @@ func TestFeatures(t *testing.T) {
 					return nil
 				}
 				return err
+			}
+			sc.Step(`^I invoke Orein with "([^"]*)"$`, func(arg string) error {
+				return invoke(arg)
+			})
+			sc.Step(`^I run the retry-counter script$`, func() error {
+				return invoke("run", "--script", "../fixtures/failed-check.json")
 			})
 			sc.Step(`^the exit code is (\d+)$`, func(want int) error {
 				if code != want {

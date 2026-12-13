@@ -6,6 +6,8 @@
 - **D004: No silent effect replay.** Keep intent and outcome distinct. A retry is fine for transient model transport errors, not for unclear shell effects.
 - **D005: GitHub backlog and local docs.** The spec defines behavior; issues define work. Preserve official sources and results, not private chat transcripts. Each new abstraction gets a failing trace, expected benefit and test.
 - **D006: Test plumbing counts now; runtime gates grow with each slice.** Seeded suites test help/version and budget only. Passing CI must not be presented as evidence of agent readiness.
+- **D007: Validate and reserve the full turn before dispatch.** The scripted run allows only the configured fake `check` name. Call IDs are 1–128 ASCII letters, digits, underscores, or hyphens and are unique within the run. The host validates every call and reserves capacity for the entire turn before appending its turn event. A call is accepted when its intent append succeeds. Cancellation or runner failure after that boundary gets a paired result append attempt. A failed append stops the run immediately. The CLI's JSONL stream is a synchronous trace. Durable storage and recovery belong to OR-04.
+- **D008: Track reported token usage with a bounded output allowance.** Each model request reserves a turn and advertises the smaller of the output limit and remaining total tokens. The loop charges reported input and output tokens and rejects an overage before accepting the turn. Unknown usage appears as `null` and consumes the full output allowance. The total is approximate because the fake loop has no input tokenizer. Active time and per-check deadlines depend on cooperative cancellation at the model and runner boundaries.
 
 ## References
 
