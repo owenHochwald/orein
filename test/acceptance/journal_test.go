@@ -49,6 +49,85 @@ func TestResumeRecoversTornTail(t *testing.T) {
 	}
 }
 
+func TestFixtureRejectsJournalInOriginalCheckout(t *testing.T) {
+	bin := buildCLI(t)
+	for _, tc := range []struct {
+		name        string
+		path        string
+		aliasParent bool
+		caseAlias   bool
+		defaultHome bool
+		separateGit bool
+		linkedGit   bool
+	}{
+		{name: "direct path", path: "run.jsonl"},
+		{name: "symlinked parent", path: "run.jsonl", aliasParent: true},
+		{name: "case alias", path: "run.jsonl", caseAlias: true},
+		{name: "Git metadata", path: ".git/run.jsonl"},
+		{name: "separate Git metadata", path: "run.jsonl", separateGit: true},
+		{name: "linked checkout common Git metadata", path: "run.jsonl", linkedGit: true},
+		{name: "default home", path: ".orein", defaultHome: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := fixture.NewRepo(t)
+			originalPath := filepath.Join(repo.Dir, tc.path)
+			if tc.separateGit {
+				metadata := filepath.Join(t.TempDir(), "metadata")
+				repo.Git(t, "init", "--quiet", "--separate-git-dir", metadata)
+				originalPath = filepath.Join(metadata, tc.path)
+			}
+			if tc.linkedGit {
+				linked := filepath.Join(t.TempDir(), "linked")
+				repo.Git(t, "worktree", "add", "--detach", linked)
+				originalPath = filepath.Join(repo.Dir, ".git", tc.path)
+				repo.Dir = linked
+			}
+			registered := repo.Git(t, "worktree", "list", "--porcelain")
+			args := []string{"run", "--script", "../fixtures/failed-check.json", "--trusted-fixture", repo.Dir, "--check", "cat counter.txt"}
+			if !tc.defaultHome {
+				journalPath := originalPath
+				switch {
+				case tc.aliasParent:
+					alias := filepath.Join(t.TempDir(), "checkout")
+					if err := os.Symlink(repo.Dir, alias); err != nil {
+						t.Fatal(err)
+					}
+					journalPath = filepath.Join(alias, tc.path)
+				case tc.caseAlias:
+					parent := filepath.Dir(repo.Dir)
+					alias := filepath.Join(filepath.Dir(parent), strings.ToLower(filepath.Base(parent)), filepath.Base(repo.Dir))
+					if _, err := os.Stat(alias); errors.Is(err, os.ErrNotExist) {
+						t.Skip("fixture filesystem is case sensitive")
+					} else if err != nil {
+						t.Fatal(err)
+					}
+					journalPath = filepath.Join(alias, tc.path)
+				}
+				args = append(args, "--journal", journalPath)
+			}
+			cmd := repo.Command(bin, args...)
+			if tc.defaultHome {
+				cmd.Env = append(cmd.Env, "HOME="+repo.Dir)
+			}
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 || !bytes.Contains(out, []byte("journal must be outside")) ||
+				bytes.Contains(out, []byte(`"kind":"intent"`)) {
+				t.Errorf("expected a journal path refusal, got %v, %s", err, out)
+			}
+			if _, err := os.Lstat(originalPath); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("journal created a path in the source checkout: %q, %v", originalPath, err)
+			}
+			if status := repo.Git(t, "status", "--porcelain", "--untracked-files=all"); status != "" {
+				t.Errorf("original checkout changed: %s", status)
+			}
+			if after := repo.Git(t, "worktree", "list", "--porcelain"); after != registered {
+				t.Errorf("worktree registration changed: before %q, after %q", registered, after)
+			}
+		})
+	}
+}
+
 func TestResumeNeverReplaysAnInterruptedShellEffect(t *testing.T) {
 	bin := buildCLI(t)
 	repo := fixture.NewRepo(t)
@@ -115,9 +194,26 @@ func TestResumeNeverReplaysAnInterruptedShellEffect(t *testing.T) {
 
 	for i := 0; i < 2; i++ {
 		out, err := repo.Command(bin, "resume", path).CombinedOutput()
-		if !errors.As(err, &exit) || exit.ExitCode() != 2 || !bytes.Contains(out, []byte(`"status":"uncertain"`)) ||
-			!bytes.Contains(out, []byte(`"call_id":"retry-1"`)) || !bytes.Contains(out, []byte(`"action":`)) {
+		if !errors.As(err, &exit) || exit.ExitCode() != 2 {
 			t.Fatalf("resume must disclose the uncertain shell effect: %v, %s", err, out)
+		}
+		var view struct {
+			Status  string
+			Pending struct {
+				CallID string `json:"call_id"`
+				Tool   string
+				Action struct {
+					Command   string
+					Directory string
+				}
+			}
+		}
+		if err := json.Unmarshal(out, &view); err != nil {
+			t.Fatalf("decode recovery: %v, %s", err, out)
+		}
+		if view.Status != "uncertain" || view.Pending.CallID != "retry-1" || view.Pending.Tool != "check" ||
+			view.Pending.Action.Command != command || view.Pending.Action.Directory != first.Session.Directory {
+			t.Fatalf("resume did not identify the exact uncertain check: %s", out)
 		}
 	}
 	after, err := os.ReadFile(path)

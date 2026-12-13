@@ -46,11 +46,30 @@ type FileJournal struct {
 	failed error
 }
 
-// DefaultJournalPath selects a new file in the parent's private state directory.
-func DefaultJournalPath() (string, error) {
+// JournalPath resolves a new journal outside the fixture and its Git metadata.
+// The default state directory is created only after checking its location.
+func JournalPath(path string, workspace *Workspace) (string, error) {
+	if path != "" {
+		parent, err := journalParent(filepath.Dir(path), workspace)
+		if err != nil {
+			return "", err
+		}
+		path = filepath.Join(parent, filepath.Base(path))
+		if !utf8.ValidString(path) {
+			return "", errors.New("journal path must be valid UTF-8")
+		}
+		return path, nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
+	}
+	home, err = journalParent(home, workspace)
+	if err != nil {
+		return "", err
+	}
+	if !utf8.ValidString(home) {
+		return "", errors.New("journal home must be valid UTF-8")
 	}
 	dir := filepath.Join(home, ".orein")
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -63,10 +82,50 @@ func DefaultJournalPath() (string, error) {
 	if !info.IsDir() || !privateOwner(info) {
 		return "", errors.New("Orein state directory must be private and owned by the current user")
 	}
+	if _, err := journalParent(dir, workspace); err != nil {
+		return "", err
+	}
 	if err := syncJournalDirectory(home); err != nil {
 		return "", err
 	}
 	return filepath.Join(dir, "run-"+rand.Text()+".jsonl"), nil
+}
+
+func journalParent(path string, workspace *Workspace) (string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	parent, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return "", err
+	}
+	if workspace == nil {
+		return parent, nil
+	}
+	var roots []os.FileInfo
+	for _, root := range []string{workspace.repo, workspace.root, workspace.gitDir, workspace.gitCommon} {
+		info, err := os.Stat(root)
+		if err != nil {
+			return "", err
+		}
+		roots = append(roots, info)
+	}
+	for ancestor := parent; ; ancestor = filepath.Dir(ancestor) {
+		info, err := os.Stat(ancestor)
+		if err != nil {
+			return "", err
+		}
+		for _, root := range roots {
+			if os.SameFile(info, root) {
+				return "", errors.New("journal must be outside the fixture checkout, worktree, and Git metadata")
+			}
+		}
+		if ancestor == filepath.Dir(ancestor) {
+			break
+		}
+	}
+	return parent, nil
 }
 
 func CreateJournal(path string, start JournalStart) (*FileJournal, error) {
@@ -202,7 +261,7 @@ func RecoverJournal(path string) (view Recovery, err error) {
 	if info.Size() > maxJournalBytes {
 		return Recovery{}, errors.New("journal exceeds its storage limit")
 	}
-	view, offset, err := readJournal(file)
+	view, offset, err := readJournal(io.NewSectionReader(file, 0, info.Size()))
 	if err != nil {
 		return Recovery{}, err
 	}

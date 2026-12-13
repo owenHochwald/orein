@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"syscall"
 	"unicode/utf8"
 
@@ -35,7 +34,24 @@ type runOptions struct {
 
 func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) (code int) {
 	var failure error
+	var workspace *harness.Workspace
+	var durable *harness.FileJournal
+	var trace *runTrace
 	defer func() {
+		if workspace != nil {
+			if err := workspace.Close(); err != nil {
+				if trace == nil || trace.interrupted == nil {
+					failure = errors.Join(failure, err)
+				}
+				code = 1
+			}
+		}
+		if durable != nil {
+			if err := errors.Join(durable.Finish(code), durable.Close()); err != nil {
+				failure = errors.Join(failure, fmt.Errorf("finish journal: %w", err))
+				code = 1
+			}
+		}
 		if failure == nil {
 			return
 		}
@@ -73,49 +89,34 @@ func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) 
 		model, runner = harness.ScriptedModel(s.Turns), harness.ScriptedRunner(s.Results)
 	}
 
-	var durable *harness.FileJournal
-	if options.repository != "" || options.journal != "" {
+	if options.repository != "" {
 		var err error
-		config.JournalPath, err = journalPath(options.journal)
+		workspace, err = harness.OpenWorkspace(ctx, options.repository)
+		if err != nil {
+			failure = err
+			return runExitCode(err)
+		}
+		config.Fixture = &harness.FixtureExecution{
+			Workspace: workspace, Verification: options.verification, Approve: approveOnTerminal,
+		}
+	}
+	if workspace != nil || options.journal != "" {
+		var err error
+		config.JournalPath, err = harness.JournalPath(options.journal, workspace)
 		if err == nil {
 			durable, err = harness.CreateJournal(config.JournalPath, harness.JournalStart{
 				Task: config.Task, Check: config.Check, ModelID: config.ModelID, Limits: config.Limits,
-				Fixture: options.repository != "",
+				Fixture: workspace != nil,
 			})
 		}
 		if err != nil {
 			failure = fmt.Errorf("create journal: %w", err)
 			return 1
 		}
-		defer func() {
-			if err := errors.Join(durable.Finish(code), durable.Close()); err != nil {
-				failure = errors.Join(failure, fmt.Errorf("finish journal: %w", err))
-				code = 1
-			}
-		}()
 	}
 
 	encoder := json.NewEncoder(stdout)
 	journal := harness.Journal(func(event harness.Event) error { return encoder.Encode(event) })
-	var trace *runTrace
-	if options.repository != "" {
-		workspace, err := harness.OpenWorkspace(ctx, options.repository)
-		if err != nil {
-			failure = err
-			return runExitCode(err)
-		}
-		defer func() {
-			if err := workspace.Close(); err != nil {
-				if trace == nil || trace.interrupted == nil {
-					failure = errors.Join(failure, err)
-				}
-				code = 1
-			}
-		}()
-		config.Fixture = &harness.FixtureExecution{
-			Workspace: workspace, Verification: options.verification, Approve: approveOnTerminal,
-		}
-	}
 	if durable != nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeoutCause(ctx, config.Limits.ActiveTime, harness.ErrLimit)
@@ -141,17 +142,6 @@ func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) 
 		return 3
 	}
 	return 2
-}
-
-func journalPath(path string) (string, error) {
-	if path == "" {
-		return harness.DefaultJournalPath()
-	}
-	path, err := filepath.Abs(path)
-	if err == nil && !utf8.ValidString(path) {
-		err = errors.New("journal path must be valid UTF-8")
-	}
-	return path, err
 }
 
 func runExitCode(err error) int {

@@ -23,7 +23,7 @@ The worktree is a separate checkout, **not a sandbox**. Use only synthetic, trus
 
 ## Durable journal and recovery
 
-Fixture runs create a private journal in `$HOME/.orein/` and include its path in the stdout session event. Supply `--journal FILE` for a specific new path or to record a scripted-only run. The file holds the recorded base, commands, and output for fixture runs. Use a trusted local directory and synthetic data.
+Fixture runs create a private journal in `$HOME/.orein/` and include its path in the stdout session event. Supply `--journal FILE` for a specific new path or to record a scripted-only run. Choose a trusted local directory outside the source checkout, its Git metadata, and the temporary worktree. The file holds the recorded base, commands, and output for fixture runs. Use synthetic data.
 
 ```sh
 orein run --script test/fixtures/failed-check.json --journal demo.jsonl

@@ -14,11 +14,13 @@ import (
 const gitTimeout = 30 * time.Second
 
 type Workspace struct {
-	root string
-	repo string
-	dir  string
-	home string
-	base string
+	root      string
+	repo      string
+	dir       string
+	home      string
+	base      string
+	gitDir    string
+	gitCommon string
 }
 
 // OpenWorkspace checks out the recorded HEAD of a trusted local fixture.
@@ -70,6 +72,19 @@ func (w *Workspace) prepare(ctx context.Context) error {
 	}
 	if strings.TrimSuffix(top, "\n") != w.repo {
 		return errors.New("trusted fixture must be the Git checkout root")
+	}
+	gitDir, err := w.git(ctx, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return err
+	}
+	w.gitDir = strings.TrimSuffix(gitDir, "\n")
+	common, err := w.git(ctx, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	w.gitCommon = strings.TrimSuffix(common, "\n")
+	if !filepath.IsAbs(w.gitCommon) {
+		w.gitCommon = filepath.Join(w.repo, w.gitCommon)
 	}
 	// Filters can invoke external programs during status and checkout.
 	filters, err := w.gitProcess(ctx, "config", "--name-only", "--get-regexp", `^filter\.`)

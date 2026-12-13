@@ -60,6 +60,7 @@ func TestJournalSyncBeforeDispatchAndStopOnFailure(t *testing.T) {
 		{name: "short intent", short: EventIntent, status: "paused", torn: true},
 		{name: "failed intent sync", failSync: EventIntent, status: "uncertain"},
 		{name: "short result", short: EventResult, effects: 1, status: "uncertain", torn: true},
+		{name: "failed result sync", failSync: EventResult, effects: 1, status: "paused"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "run.jsonl")
@@ -75,8 +76,8 @@ func TestJournalSyncBeforeDispatchAndStopOnFailure(t *testing.T) {
 			model := ScriptedModel([]Turn{{Calls: []Call{checkCall("one"), checkCall("two")}}, {Text: "finished"}})
 			var effects int
 			_, err = Run(context.Background(), configForTest(), model, func(context.Context, CheckArgs) (CheckResult, error) {
-				if output.synced[EventIntent] != effects+1 {
-					t.Error("runner was called before the intent was synced")
+				if output.synced[EventIntent] != effects+1 || output.synced[EventResult] != effects {
+					t.Error("runner was called before the current intent or prior results were synced")
 				}
 				effects++
 				return CheckResult{}, nil
@@ -228,5 +229,19 @@ func TestJournalTruncatesOnlyAfterCompleteRecords(t *testing.T) {
 	}
 	if view, err := RecoverJournal(path); err != nil || view.RecoveredTail || view.Events != 1 {
 		t.Fatalf("recovery was not idempotent: %+v, %v", view, err)
+	}
+}
+
+func TestJournalRejectsDefaultStateDirectoryAsFixture(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	repo := filepath.Join(home, ".orein")
+	if err := os.Mkdir(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitDir := t.TempDir()
+	workspace := &Workspace{repo: repo, root: t.TempDir(), gitDir: gitDir, gitCommon: gitDir}
+	if path, err := JournalPath("", workspace); err == nil || !strings.Contains(err.Error(), "journal must be outside") {
+		t.Fatalf("default journal accepted inside fixture: %q, %v", path, err)
 	}
 }
