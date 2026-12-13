@@ -1,0 +1,9 @@
+/bin/
+/dist/
+/runs/
+/.orein/
+.env
+.env.*
+*.patch
+*.log
+.DS_Store

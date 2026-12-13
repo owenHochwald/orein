@@ -1,0 +1,54 @@
+package bdd
+
+import (
+	"errors"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/cucumber/godog"
+)
+
+func TestFeatures(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "orein")
+	if out, err := exec.Command("go", "build", "-o", bin, "../../cmd/orein").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	suite := godog.TestSuite{
+		ScenarioInitializer: func(sc *godog.ScenarioContext) {
+			var code int
+			var output string
+			sc.Step(`^I invoke Orein with "([^"]*)"$`, func(arg string) error {
+				b, err := exec.Command(bin, arg).CombinedOutput()
+				output, code = string(b), 0
+				if err == nil {
+					return nil
+				}
+				var exit *exec.ExitError
+				if errors.As(err, &exit) {
+					code = exit.ExitCode()
+					return nil
+				}
+				return err
+			})
+			sc.Step(`^the exit code is (\d+)$`, func(want int) error {
+				if code != want {
+					return fmt.Errorf("exit code %d, want %d", code, want)
+				}
+				return nil
+			})
+			sc.Step(`^the output contains "([^"]*)"$`, func(want string) error {
+				if !strings.Contains(output, want) {
+					return fmt.Errorf("output %q lacks %q", output, want)
+				}
+				return nil
+			})
+		},
+		Options: &godog.Options{Format: "progress", Paths: []string{"features"}, TestingT: t, Strict: true},
+	}
+	if status := suite.Run(); status != 0 {
+		t.Fatalf("Godog returned %d", status)
+	}
+}
