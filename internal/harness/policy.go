@@ -1,0 +1,73 @@
+package harness
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+)
+
+var ErrDenied = errors.New("action denied")
+
+type Action struct {
+	Command   string `json:"command"`
+	Directory string `json:"directory"`
+}
+
+// Approver is supplied by the host. A nil approver denies model Bash.
+type Approver func(context.Context, Action) error
+
+type FixtureExecution struct {
+	Workspace    *Workspace
+	Verification string
+	Approve      Approver
+}
+
+type FixtureSession struct {
+	Repository   string `json:"repository"`
+	Base         string `json:"base"`
+	Directory    string `json:"directory"`
+	Task         string `json:"task"`
+	Check        string `json:"check"`
+	Verification string `json:"verification,omitempty"`
+	Limits       Limits `json:"limits"`
+}
+
+func (f FixtureExecution) session(config Config) (FixtureSession, error) {
+	if f.Workspace == nil || f.Workspace.base == "" {
+		return FixtureSession{}, fmt.Errorf("%w: no prepared fixture worktree", ErrDenied)
+	}
+	if !utf8.ValidString(f.Verification) || strings.ContainsRune(f.Verification, 0) {
+		return FixtureSession{}, fmt.Errorf("%w: host verification must be UTF-8 text without NUL", ErrDenied)
+	}
+	return FixtureSession{
+		Repository: f.Workspace.repo, Base: f.Workspace.base, Directory: f.Workspace.dir,
+		Task: config.Task, Check: config.Check, Verification: f.Verification, Limits: config.Limits,
+	}, nil
+}
+
+func (f FixtureExecution) authorize(ctx context.Context, tool ToolName, command string) (Action, error) {
+	action := Action{Directory: f.Workspace.dir}
+	switch tool {
+	case ToolCheck:
+		if strings.TrimSpace(f.Verification) == "" {
+			return Action{}, fmt.Errorf("%w: no host verification command", ErrDenied)
+		}
+		action.Command = f.Verification
+	case ToolBash:
+		action.Command = command
+		if f.Approve == nil {
+			return Action{}, fmt.Errorf("%w: Bash requires interactive approval", ErrDenied)
+		}
+		if err := f.Approve(ctx, action); err != nil {
+			if cause := context.Cause(ctx); cause != nil {
+				return Action{}, cause
+			}
+			return Action{}, fmt.Errorf("%w: %v", ErrDenied, err)
+		}
+	default:
+		return Action{}, fmt.Errorf("%w: unsupported tool", ErrDenied)
+	}
+	return action, context.Cause(ctx)
+}

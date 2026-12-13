@@ -23,33 +23,81 @@ type script struct {
 	Results []harness.CheckResult `json:"results"`
 }
 
-func runScript(ctx context.Context, path string, stdout, stderr io.Writer) int {
-	s, err := readScript(path)
+type runOptions struct {
+	script       string
+	repository   string
+	verification string
+}
+
+func runScript(ctx context.Context, options runOptions, stdout, stderr io.Writer) (code int) {
+	var failure error
+	defer func() {
+		if failure == nil {
+			return
+		}
+		if options.repository == "" {
+			fmt.Fprintln(stderr, failure)
+		} else {
+			writeFixtureDiagnostic(stderr, failure)
+		}
+	}()
+	s, err := readScript(options.script)
 	if err != nil {
-		fmt.Fprintln(stderr, "script:", err)
+		failure = fmt.Errorf("script: %w", err)
 		return 1
 	}
 
 	config := harness.Config{Task: s.Task, Check: s.Check, Limits: harness.DefaultLimits()}
 	encoder := json.NewEncoder(stdout)
-	outcome, err := harness.Run(ctx, config, harness.ScriptedModel(s.Turns), harness.ScriptedRunner(s.Results), func(event harness.Event) error {
-		return encoder.Encode(event)
-	})
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		switch {
-		case errors.Is(err, context.Canceled):
-			return 130
-		case errors.Is(err, harness.ErrLimit):
-			return 4
-		default:
-			return 1
+	journal := harness.Journal(func(event harness.Event) error { return encoder.Encode(event) })
+	var trace *fixtureTrace
+	if options.repository != "" {
+		workspace, err := harness.OpenWorkspace(ctx, options.repository)
+		if err != nil {
+			failure = err
+			return runExitCode(err)
 		}
+		defer func() {
+			if err := workspace.Close(); err != nil {
+				if trace == nil || trace.interrupted == nil {
+					failure = errors.Join(failure, err)
+				}
+				code = 1
+			}
+		}()
+		config.Fixture = &harness.FixtureExecution{
+			Workspace: workspace, Verification: options.verification, Approve: approveOnTerminal,
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, config.Limits.ActiveTime, harness.ErrLimit)
+		defer cancel()
+		trace = &fixtureTrace{ctx: ctx, encoder: encoder}
+		journal = trace.append
+	}
+	outcome, err := harness.Run(ctx, config, harness.ScriptedModel(s.Turns), harness.ScriptedRunner(s.Results), journal)
+	if err != nil {
+		if trace != nil && trace.interrupted != nil {
+			// Stderr may share the blocked stdout pipe.
+			return runExitCode(trace.interrupted)
+		}
+		failure = err
+		return runExitCode(err)
 	}
 	if outcome.LastCheck != nil && outcome.LastCheck.ExitCode != 0 {
 		return 3
 	}
 	return 2
+}
+
+func runExitCode(err error) int {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return 130
+	case errors.Is(err, harness.ErrLimit):
+		return 4
+	default:
+		return 1
+	}
 }
 
 func readScript(path string) (script, error) {

@@ -3,12 +3,14 @@ package bdd
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/cucumber/godog"
+	"github.com/owenHochwald/orein/test/fixture"
 )
 
 func TestFeatures(t *testing.T) {
@@ -20,8 +22,8 @@ func TestFeatures(t *testing.T) {
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
 			var code int
 			var output string
-			invoke := func(args ...string) error {
-				b, err := exec.Command(bin, args...).CombinedOutput()
+			invokeCommand := func(cmd *exec.Cmd) error {
+				b, err := cmd.CombinedOutput()
 				output, code = string(b), 0
 				if err == nil {
 					return nil
@@ -33,11 +35,29 @@ func TestFeatures(t *testing.T) {
 				}
 				return err
 			}
+			invoke := func(args ...string) error {
+				return invokeCommand(exec.Command(bin, args...))
+			}
 			sc.Step(`^I invoke Orein with "([^"]*)"$`, func(arg string) error {
 				return invoke(arg)
 			})
 			sc.Step(`^I run the retry-counter script$`, func() error {
 				return invoke("run", "--script", "../fixtures/failed-check.json")
+			})
+			var repo fixture.Repo
+			sc.Step(`^I run a fixture Bash proposal without a terminal$`, func() error {
+				repo = fixture.NewRepo(t)
+				return invokeCommand(repo.Command(bin, "run", "--script", "../fixtures/proposed-bash.json", "--trusted-fixture", repo.Dir))
+			})
+			sc.Step(`^the fixture counter is unchanged$`, func() error {
+				data, err := os.ReadFile(filepath.Join(repo.Dir, "counter.txt"))
+				if err != nil {
+					return err
+				}
+				if string(data) != "original\n" || repo.Git(t, "status", "--porcelain") != "" {
+					return fmt.Errorf("original fixture changed: %q", data)
+				}
+				return nil
 			})
 			sc.Step(`^the exit code is (\d+)$`, func(want int) error {
 				if code != want {
