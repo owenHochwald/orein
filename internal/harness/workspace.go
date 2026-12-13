@@ -21,6 +21,7 @@ type Workspace struct {
 	base      string
 	gitDir    string
 	gitCommon string
+	ignoreGit string
 	linked    bool
 }
 
@@ -106,6 +107,7 @@ func (w *Workspace) inspectCheckout(ctx context.Context) error {
 		return err
 	}
 	w.gitDir = strings.TrimSuffix(gitDir, "\n")
+	w.ignoreGit = w.gitDir
 	common, err := w.git(ctx, "rev-parse", "--git-common-dir")
 	if err != nil {
 		return err
@@ -206,7 +208,7 @@ func gitOutput(operation string, result CommandResult, err error) (string, error
 func (w *Workspace) gitProcess(ctx context.Context, args ...string) (CommandResult, error) {
 	options := []string{
 		"--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
-		"-c", "submodule.recurse=false",
+		"-c", "submodule.recurse=false", "-c", "core.filemode=true",
 	}
 	return runGitProcess(ctx, w.repo, w.home, append(options, args...)...)
 }

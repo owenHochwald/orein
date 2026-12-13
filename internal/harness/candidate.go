@@ -95,12 +95,8 @@ func CompleteCandidate(ctx context.Context, w *Workspace, check string, timeout 
 }
 
 func snapshotCandidate(ctx context.Context, w *Workspace) ([]byte, error) {
-	dir, err := filepath.EvalSymlinks(w.dir)
-	if err != nil {
+	if err := checkCandidateWorkspacePath(w); err != nil {
 		return nil, err
-	}
-	if dir != w.dir {
-		return nil, errors.New("candidate workspace path was redirected")
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
@@ -109,6 +105,17 @@ func snapshotCandidate(ctx context.Context, w *Workspace) ([]byte, error) {
 		return nil, err
 	}
 	return index.snapshot(ctx, w.dir)
+}
+
+func checkCandidateWorkspacePath(w *Workspace) error {
+	dir, err := filepath.EvalSymlinks(w.dir)
+	if err != nil {
+		return err
+	}
+	if dir != w.dir {
+		return errors.New("candidate workspace path was redirected")
+	}
+	return nil
 }
 
 func verifyCandidate(ctx context.Context, source *Workspace, check string, timeout time.Duration, candidate Candidate, journal Journal) (code int, err error) {
@@ -120,6 +127,10 @@ func verifyCandidate(ctx context.Context, source *Workspace, check string, timeo
 	}
 	defer func() { err = errors.Join(err, fresh.Close()) }()
 	if err := prepareCandidateCheck(ctx, fresh, candidate); err != nil {
+		return 1, err
+	}
+	before, err := captureVerificationSnapshot(ctx, fresh)
+	if err != nil {
 		return 1, err
 	}
 	if err := context.Cause(ctx); err != nil {
@@ -136,7 +147,11 @@ func verifyCandidate(ctx context.Context, source *Workspace, check string, timeo
 	verification := CandidateVerification{Digest: candidate.Digest}
 	if checkErr == nil {
 		verification.Result = &result
-		checkErr = matchCandidateSnapshot(ctx, fresh, candidate)
+		var after verificationSnapshot
+		after, checkErr = captureVerificationSnapshot(ctx, fresh)
+		if checkErr == nil && before != after {
+			checkErr = errors.New("verification workspace does not match the candidate digest: files or Git state changed")
+		}
 	}
 	if checkErr != nil {
 		verification.Error = checkErr.Error()

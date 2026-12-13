@@ -14,10 +14,11 @@ import (
 // candidateIndex keeps staging and newly hashed blobs out of the source Git
 // directory. Its local alternate is used to read the recorded base.
 type candidateIndex struct {
-	gitDir string
-	empty  string
-	home   string
-	base   string
+	gitDir    string
+	empty     string
+	home      string
+	base      string
+	ignoreGit string
 }
 
 func newCandidateIndex(ctx context.Context, w *Workspace) (*candidateIndex, error) {
@@ -25,7 +26,10 @@ func newCandidateIndex(ctx context.Context, w *Workspace) (*candidateIndex, erro
 	if err != nil {
 		return nil, err
 	}
-	index := &candidateIndex{gitDir: filepath.Join(root, "git"), empty: filepath.Join(root, "empty"), home: w.home, base: w.base}
+	index := &candidateIndex{
+		gitDir: filepath.Join(root, "git"), empty: filepath.Join(root, "empty"), home: w.home, base: w.base,
+		ignoreGit: w.ignoreGit,
+	}
 	if err := os.Mkdir(index.empty, 0o700); err != nil {
 		return nil, err
 	}
@@ -69,7 +73,7 @@ func openCandidateVerification(ctx context.Context, source *Workspace) (*Workspa
 	if err != nil {
 		return nil, err
 	}
-	fresh.base, fresh.gitCommon = source.base, source.gitCommon
+	fresh.base, fresh.gitCommon, fresh.ignoreGit = source.base, source.gitCommon, source.ignoreGit
 	gitDir, err := initCandidateGit(ctx, fresh, fresh.dir, false)
 	if err != nil {
 		return nil, errors.Join(err, fresh.Close())
@@ -88,16 +92,61 @@ func runGitProcess(ctx context.Context, dir, home string, args ...string) (Comma
 
 func (i *candidateIndex) git(ctx context.Context, dir string, args ...string) (string, error) {
 	options := []string{"--git-dir=" + i.gitDir, "--work-tree=" + dir,
-		"-c", "core.hooksPath=/dev/null", "-c", "core.protectHFS=true", "-c", "core.protectNTFS=true"}
+		"--literal-pathspecs", "--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "core.filemode=true",
+		"-c", "core.fsmonitor=false", "-c", "submodule.recurse=false",
+		"-c", "core.protectHFS=true", "-c", "core.protectNTFS=true"}
 	result, err := runGitProcess(ctx, dir, i.home, append(options, args...)...)
 	return gitOutput(args[0], result, err)
 }
 
 func (i *candidateIndex) snapshot(ctx context.Context, dir string) ([]byte, error) {
-	if _, err := i.git(ctx, dir, "add", "--all", "--", "."); err != nil {
+	if err := i.stage(ctx, dir); err != nil {
 		return nil, err
 	}
 	return i.patch(ctx)
+}
+
+func (i *candidateIndex) stage(ctx context.Context, dir string) error {
+	// Discover additions under the source's ignore policy before hashing any
+	// files. Only this read-only Git query uses the source configuration.
+	env := append(localEnv(i.home), "GIT_INDEX_FILE="+filepath.Join(i.gitDir, "index"))
+	result, err := runProcess(ctx, dir, env, "/usr/bin/git", "--no-optional-locks",
+		"--git-dir="+i.ignoreGit, "--work-tree="+dir, "-c", "core.fsmonitor=false",
+		"ls-files", "--others", "--exclude-standard", "-z")
+	list, err := gitOutput("ls-files", result, err)
+	if err != nil {
+		return err
+	}
+	if _, err := i.git(ctx, dir, "add", "--update", "--", "."); err != nil {
+		return err
+	}
+	if list != "" {
+		paths := strings.Split(strings.TrimSuffix(list, "\x00"), "\x00")
+		for _, path := range paths {
+			if err := validateCandidatePath(path); err != nil {
+				return err
+			}
+		}
+		_, err = i.git(ctx, dir, append([]string{"add", "--force", "--"}, paths...)...)
+	}
+	return err
+}
+
+func (i *candidateIndex) rawTree(ctx context.Context, dir string) (string, error) {
+	// Per-repository info attributes take precedence over fixture attributes.
+	// Without conversion, raw edits cannot disappear in a canonical Git diff.
+	info := filepath.Join(i.gitDir, "info")
+	if err := os.MkdirAll(info, 0o700); err != nil {
+		return "", err
+	}
+	rules := "* -text -crlf -eol -ident -filter -working-tree-encoding\n"
+	if err := os.WriteFile(filepath.Join(info, "attributes"), []byte(rules), 0o600); err != nil {
+		return "", err
+	}
+	if err := i.stage(ctx, dir); err != nil {
+		return "", err
+	}
+	return i.git(ctx, i.empty, "write-tree")
 }
 
 func (i *candidateIndex) patch(ctx context.Context) ([]byte, error) {
@@ -125,15 +174,22 @@ func validateCandidatePaths(raw string) error {
 		if !regularCandidateMode(oldMode) || !regularCandidateMode(newMode) {
 			return fmt.Errorf("candidate path %q must be a regular file", path)
 		}
-		if path == "." || !fs.ValidPath(path) {
-			return fmt.Errorf("candidate path %q is outside the worktree", path)
-		}
-		for _, part := range strings.Split(path, "/") {
-			if strings.EqualFold(part, ".git") {
-				return fmt.Errorf("candidate path %q targets Git metadata", path)
-			}
+		if err := validateCandidatePath(path); err != nil {
+			return err
 		}
 		rest = remaining
+	}
+	return nil
+}
+
+func validateCandidatePath(path string) error {
+	if path == "." || !fs.ValidPath(path) {
+		return fmt.Errorf("candidate path %q is outside the worktree", path)
+	}
+	for _, part := range strings.Split(path, "/") {
+		if strings.EqualFold(part, ".git") {
+			return fmt.Errorf("candidate path %q targets Git metadata", path)
+		}
 	}
 	return nil
 }
@@ -172,4 +228,47 @@ func (i *candidateIndex) apply(ctx context.Context, dir, path string, checkOnly 
 		return fmt.Errorf("git apply --check: %w", err)
 	}
 	return err
+}
+
+type verificationSnapshot struct {
+	tree    string
+	head    string
+	headRef string
+	index   string
+	config  string
+}
+
+func captureVerificationSnapshot(ctx context.Context, w *Workspace) (verificationSnapshot, error) {
+	if err := checkCandidateWorkspacePath(w); err != nil {
+		return verificationSnapshot{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	raw, err := newCandidateIndex(ctx, w)
+	if err != nil {
+		return verificationSnapshot{}, err
+	}
+	tree, err := raw.rawTree(ctx, w.dir)
+	if err != nil {
+		return verificationSnapshot{}, err
+	}
+
+	checkout := candidateIndex{gitDir: w.gitDir, home: w.home}
+	head, err := checkout.git(ctx, w.dir, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return verificationSnapshot{}, err
+	}
+	ref, err := checkout.git(ctx, w.dir, "rev-parse", "--symbolic-full-name", "HEAD")
+	if err != nil {
+		return verificationSnapshot{}, err
+	}
+	index, err := checkout.git(ctx, w.dir, "ls-files", "--stage", "-v", "-z")
+	if err != nil {
+		return verificationSnapshot{}, err
+	}
+	config, err := checkout.git(ctx, w.dir, "config", "--null", "--list")
+	if err != nil {
+		return verificationSnapshot{}, err
+	}
+	return verificationSnapshot{tree: tree, head: head, headRef: ref, index: index, config: config}, nil
 }
