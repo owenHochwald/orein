@@ -25,3 +25,9 @@ Feature: Run Orein offline
     When I select the OpenAI provider with no credential in the parent
     Then the exit code is 1
     And the output contains "OPENAI_API_KEY is required"
+
+  Scenario: Recover a torn journal tail
+    When I resume a completed scripted run with a torn journal tail
+    Then the exit code is 0
+    And the output contains "finished"
+    And the output contains "recovered_tail"

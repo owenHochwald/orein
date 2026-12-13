@@ -44,6 +44,24 @@ func TestFeatures(t *testing.T) {
 			sc.Step(`^I run the retry-counter script$`, func() error {
 				return invoke("run", "--script", "../fixtures/failed-check.json")
 			})
+			sc.Step(`^I resume a completed scripted run with a torn journal tail$`, func() error {
+				path := filepath.Join(t.TempDir(), "run.jsonl")
+				if err := invoke("run", "--script", "../fixtures/failed-check.json", "--journal", path); err != nil {
+					return err
+				}
+				if code != 3 {
+					return fmt.Errorf("scripted run did not record its failed check: exit %d", code)
+				}
+				file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+				if err != nil {
+					return err
+				}
+				_, err = file.WriteString(`{"version":1`)
+				if err := errors.Join(err, file.Close()); err != nil {
+					return err
+				}
+				return invoke("resume", path)
+			})
 			sc.Step(`^I select the OpenAI provider with no credential in the parent$`, func() error {
 				cmd := exec.Command(bin, "run", "--openai", "--task", "Inspect the fixture", "--trusted-fixture", t.TempDir())
 				cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir()}

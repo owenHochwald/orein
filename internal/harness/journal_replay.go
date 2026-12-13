@@ -1,0 +1,174 @@
+package harness
+
+import (
+	"bytes"
+	"errors"
+	"strings"
+)
+
+type JournalStart struct {
+	Task    string `json:"task"`
+	Check   string `json:"check"`
+	ModelID string `json:"model_id,omitempty"`
+	Limits  Limits `json:"limits"`
+	Fixture bool   `json:"fixture"`
+}
+
+type JournalEnd struct {
+	ExitCode int `json:"exit_code"`
+}
+
+type PendingIntent struct {
+	CallID string   `json:"call_id"`
+	Tool   ToolName `json:"tool"`
+	Action *Action  `json:"action,omitempty"`
+}
+
+type Recovery struct {
+	Status        string         `json:"status"`
+	Events        uint64         `json:"events"`
+	Base          string         `json:"base,omitempty"`
+	ExitCode      *int           `json:"exit_code,omitempty"`
+	Pending       *PendingIntent `json:"pending,omitempty"`
+	RecoveredTail bool           `json:"recovered_tail,omitempty"`
+}
+
+type journalState struct {
+	start     *JournalStart
+	session   *FixtureSession
+	turn      *Turn
+	nextCall  int
+	ids       map[string]struct{}
+	pending   *PendingIntent
+	end       *JournalEnd
+	stopped   bool
+	checkExit int
+}
+
+// accept validates the trace in the same order the host authorizes effects.
+// It is also used on writes so a valid journal is always replayable.
+func (s *journalState) accept(e Event) error {
+	if s.end != nil || !singleJournalPayload(e) || (s.start == nil && e.Kind != EventStart) {
+		return errors.New("unexpected journal event")
+	}
+	switch e.Kind {
+	case EventStart:
+		if s.start != nil || e.Start == nil || e.Start.Task == "" {
+			return errors.New("invalid journal start")
+		}
+		s.start = e.Start
+		s.ids = make(map[string]struct{})
+	case EventSession:
+		if e.Session == nil || !s.start.Fixture || s.session != nil || s.turn != nil ||
+			e.Session.Base == "" || e.Session.Directory == "" || e.Session.Repository == "" ||
+			e.Session.Task != s.start.Task || e.Session.Check != s.start.Check ||
+			e.Session.ModelID != s.start.ModelID || e.Session.Limits != s.start.Limits {
+			return errors.New("invalid fixture session")
+		}
+		s.session = e.Session
+	case EventTurn:
+		if e.Turn == nil || s.stopped || (s.start.Fixture && s.session == nil) ||
+			(s.turn != nil && (len(s.turn.Calls) == 0 || s.nextCall != len(s.turn.Calls))) {
+			return errors.New("unexpected model turn")
+		}
+		if _, err := validateCalls(e.Turn.Calls, s.start.Check, s.start.Fixture, s.ids); err != nil {
+			return err
+		}
+		s.turn, s.nextCall = e.Turn, 0
+	case EventIntent:
+		if e.Call == nil || s.stopped || s.pending != nil || s.turn == nil || s.nextCall >= len(s.turn.Calls) {
+			return errors.New("unexpected tool intent")
+		}
+		want := s.turn.Calls[s.nextCall]
+		if e.Call.ID != want.ID || e.Call.Name != want.Name || !bytes.Equal(e.Call.Args, want.Args) ||
+			!s.matchesAction(want, e.Action) {
+			return errors.New("intent does not match the ordered call")
+		}
+		s.pending = &PendingIntent{CallID: want.ID, Tool: want.Name, Action: e.Action}
+	case EventResult:
+		if e.Result == nil || s.pending == nil || e.Result.CallID != s.pending.CallID || !matchesResult(s.pending.Tool, e.Result) {
+			return errors.New("result does not match the pending intent")
+		}
+		if e.Result.Check != nil {
+			s.checkExit = e.Result.Check.ExitCode
+		}
+		s.stopped = e.Result.Error != ""
+		s.pending = nil
+		s.nextCall++
+	case EventEnd:
+		if e.End == nil || s.pending != nil || !s.validExit(e.End.ExitCode) {
+			return errors.New("invalid journal end")
+		}
+		s.end = e.End
+	default:
+		return errors.New("unknown journal event")
+	}
+	return nil
+}
+
+func singleJournalPayload(e Event) bool {
+	count := 0
+	for _, exists := range []bool{e.Start != nil, e.Session != nil, e.Turn != nil, e.Call != nil, e.Result != nil, e.End != nil} {
+		if exists {
+			count++
+		}
+	}
+	return count == 1 && (e.Action == nil || e.Kind == EventIntent)
+}
+
+func (s *journalState) matchesAction(call Call, action *Action) bool {
+	if !s.start.Fixture {
+		return action == nil
+	}
+	if action == nil || s.session == nil || action.Directory != s.session.Directory ||
+		strings.TrimSpace(action.Command) == "" || strings.ContainsRune(action.Command, 0) {
+		return false
+	}
+	if call.Name == ToolCheck {
+		return action.Command == s.session.Verification
+	}
+	command, _ := parseStringArg(call.Args, "command")
+	return action.Command == command
+}
+
+func matchesResult(tool ToolName, result *Result) bool {
+	if result.Error != "" {
+		return result.Check == nil && result.Bash == nil
+	}
+	if tool == ToolCheck {
+		return result.Check != nil && result.Bash == nil
+	}
+	return result.Bash != nil && result.Check == nil
+}
+
+func (s *journalState) validExit(code int) bool {
+	switch code {
+	case 1, 4, 130:
+		return true
+	case 2, 3:
+		return s.turn != nil && len(s.turn.Calls) == 0 && (code == 3) == (s.checkExit != 0)
+	default:
+		return false
+	}
+}
+
+func (s *journalState) recovery() Recovery {
+	view := Recovery{Status: "paused", Pending: s.pending}
+	if s.session != nil {
+		view.Base = s.session.Base
+	}
+	if s.pending != nil {
+		view.Status = "uncertain"
+	} else if s.end != nil {
+		view.ExitCode = &s.end.ExitCode
+		switch s.end.ExitCode {
+		case 2, 3:
+			view.Status = "finished"
+		case 130:
+			view.Status = "interrupted"
+		default:
+			view.Status = "stopped"
+		}
+	}
+	return view
+}

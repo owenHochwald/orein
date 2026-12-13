@@ -57,6 +57,10 @@ func run() error {
 		{"allow_duplicate_provider_call", "openai.go", "TestOpenAIRejectsInvalidTurns", "if seen[call.ID]", "if seen[call.ID] && false"},
 		{"pair_provider_result_with_response_id", "openai.go", "TestOpenAIOrderedContinuation", "CallID: result.CallID, Output:", "CallID: previous.id, Output:"},
 		{"enable_verbose_header_transport", "openai.go", "TestOpenAIProductionTransportUsesHTTP1", "protocols.SetHTTP1(true)", "protocols.SetHTTP1(true)\n\t\tprotocols.SetHTTP2(true)"},
+		{"skip_journal_sync", "journal.go", "TestJournalSyncBeforeDispatchAndStopOnFailure", "return out.Sync()", "return nil"},
+		{"allow_multiple_journal_writers", "journal.go", "TestJournalRefusesDuplicateWriter", "syscall.LOCK_EX|syscall.LOCK_NB", "syscall.LOCK_SH|syscall.LOCK_NB"},
+		{"ignore_journal_checksum", "journal.go", "TestJournalRejectsInteriorCorruption", "journalDigest(record.Event) != record.SHA256", "(journalDigest(record.Event) != record.SHA256 && false)"},
+		{"accept_mismatched_journal_result", "journal_replay.go", "TestJournalRejectsInteriorCorruption", "e.Result.CallID != s.pending.CallID", "(e.Result.CallID != s.pending.CallID && false)"},
 	} {
 		if !passed[mutant.test] {
 			out, err := test(mutant.test, "")

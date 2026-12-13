@@ -21,6 +21,19 @@ The fixture mode checks out the source HEAD in a temporary detached worktree and
 
 The worktree is a separate checkout, **not a sandbox**. Use only synthetic, trusted local repositories and commands. The runner gives each command a temporary HOME, a minimal environment, closed stdin, and a 64 KiB capture limit per stream. It cancels processes that remain in the command's group. A command still has the user's filesystem and network access, and can deliberately leave its process group. The CLI removes the worktree after the run, including its changes. The trace remains on stdout.
 
+## Durable journal and recovery
+
+Fixture runs create a private journal in `$HOME/.orein/` and include its path in the stdout session event. Supply `--journal FILE` for a specific new path or to record a scripted-only run. The file holds the recorded base, commands, and output for fixture runs. Use a trusted local directory and synthetic data.
+
+```sh
+orein run --script test/fixtures/failed-check.json --journal demo.jsonl
+orein resume demo.jsonl
+```
+
+`resume` validates the committed records, removes a final fragment missing its newline, and reports the recovered state as JSON. It operates on the journal alone. An intent without a recorded result reports `uncertain` with its call ID and exact action. An unfinished run without such an intent reports `paused`. Both exit 2. A recovered terminal record exits 0 and reports the original run's exit code. A locked or corrupt journal exits 1.
+
+A hard stop can leave a fixture worktree or child process behind. An uncertain action may have run or partially run. Recovery leaves that worktree and its processes alone for manual inspection.
+
 ## OpenAI provider
 
 ```sh

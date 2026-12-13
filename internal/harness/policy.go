@@ -33,6 +33,7 @@ type FixtureSession struct {
 	ModelID      string `json:"model_id,omitempty"`
 	Verification string `json:"verification,omitempty"`
 	Limits       Limits `json:"limits"`
+	Journal      string `json:"journal,omitempty"`
 }
 
 func (f FixtureExecution) session(config Config) (FixtureSession, error) {
@@ -45,6 +46,7 @@ func (f FixtureExecution) session(config Config) (FixtureSession, error) {
 	return FixtureSession{
 		Repository: f.Workspace.repo, Base: f.Workspace.base, Directory: f.Workspace.dir,
 		Task: config.Task, Check: config.Check, ModelID: config.ModelID, Verification: f.Verification, Limits: config.Limits,
+		Journal: config.JournalPath,
 	}, nil
 }
 
