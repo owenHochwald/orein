@@ -45,6 +45,7 @@ func run() error {
 		{"never_spend_turn", "budget.go", "TestBudgetBoundaries", "b.remaining--", "b.remaining += 0"},
 		{"never_spend_calls", "run.go", "TestRunBudgets", "calls -= uint(len(turn.Calls))", "calls -= 0"},
 		{"allow_duplicate_id", "run.go", "TestRunRejectsInvalidTurnBeforeDispatch", "ids[call.ID]; seen", "ids[call.ID]; seen && false"},
+		{"allow_invalid_utf8_args", "run.go", "TestRunCheckArgumentEncoding", "!utf8.Valid(raw) ||", "(!utf8.Valid(raw) && false) ||"},
 		{"dispatch_after_intent_error", "run.go", "TestRunJournalFailureStopsEffects", "Event{Kind: EventIntent, Call: &call}); err != nil", "Event{Kind: EventIntent, Call: &call}); err != nil && false"},
 	} {
 		if !passed[mutant.test] {

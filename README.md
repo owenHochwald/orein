@@ -8,7 +8,7 @@ Owen + rein. A tiny Go coding harness for learning how little runtime a capable 
 go run ./cmd/orein run --script test/fixtures/failed-check.json
 ```
 
-The script supplies a task, a check name, model turns, and fake check results in dispatch order. The CLI emits JSONL turn, intent, and result events on stdout. A complete run exits 3 when its last check failed and 2 when it ends with an unverified proposal. Exit 4 means a run budget was exceeded, 130 means interrupted, and 1 reports an invalid script, rejected turn, or infrastructure error. Build the binary directly to inspect its exit code.
+The script is a regular JSON file of up to 1 MiB. It supplies a task, a check name, model turns, and fake check results in dispatch order. The CLI emits JSONL turn, intent, and result events on stdout. A complete run exits 3 when its last check failed and 2 when it ends with an unverified proposal. Exit 4 means a run budget was exceeded, 130 means interrupted, and 1 reports an invalid script, rejected turn, or infrastructure error. Build the binary directly to inspect its exit code.
 
 ## First build
 

@@ -135,6 +135,41 @@ func TestRunRejectsInvalidTurnBeforeDispatch(t *testing.T) {
 	}
 }
 
+func TestRunCheckArgumentEncoding(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		args      string
+		wantError error
+		wantKinds []EventKind
+	}{
+		{"invalid UTF-8", "{\"name\":\"\xff\"}", ErrInvalidTurn, nil},
+		{"literal replacement character", "{\"name\":\"\uFFFD\"}", nil, []EventKind{EventTurn, EventIntent, EventResult, EventTurn}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := configForTest()
+			cfg.Check = "\uFFFD"
+			call := Call{ID: "encoding", Name: ToolCheck, Args: []byte(tc.args)}
+			model := ScriptedModel([]Turn{{Calls: []Call{call}}, {}})
+			var kinds []EventKind
+			var dispatched []CheckArgs
+			_, err := Run(context.Background(), cfg, model, func(_ context.Context, args CheckArgs) (CheckResult, error) {
+				dispatched = append(dispatched, args)
+				return CheckResult{}, nil
+			}, func(event Event) error {
+				kinds = append(kinds, event.Kind)
+				return nil
+			})
+			var wantDispatched []CheckArgs
+			if tc.wantError == nil {
+				wantDispatched = []CheckArgs{{Name: cfg.Check}}
+			}
+			if !errors.Is(err, tc.wantError) || !reflect.DeepEqual(kinds, tc.wantKinds) || !reflect.DeepEqual(dispatched, wantDispatched) {
+				t.Fatalf("run with check args %q: error %v, events %v, dispatched %v", tc.args, err, kinds, dispatched)
+			}
+		})
+	}
+}
+
 func TestRunBudgets(t *testing.T) {
 	for _, tc := range []struct {
 		name       string

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 )
 
 var (
@@ -201,7 +202,7 @@ func validID(id string) bool {
 }
 
 func validCheckArgs(raw json.RawMessage, check string) bool {
-	if check == "" || !json.Valid(raw) {
+	if check == "" || !utf8.Valid(raw) || !json.Valid(raw) {
 		return false
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))

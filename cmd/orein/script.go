@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"syscall"
+	"unicode/utf8"
 
 	"github.com/owenHochwald/orein/internal/harness"
 )
@@ -52,17 +54,28 @@ func runScript(ctx context.Context, path string, stdout, stderr io.Writer) int {
 
 func readScript(path string) (script, error) {
 	var s script
-	file, err := os.Open(path)
+	// Open without waiting for a writer if the path names a FIFO.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return s, err
 	}
 	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return s, err
+	}
+	if !info.Mode().IsRegular() {
+		return s, errors.New("script must be a regular file")
+	}
 	data, err := io.ReadAll(io.LimitReader(file, maxScriptBytes+1))
 	if err != nil {
 		return s, err
 	}
 	if len(data) > maxScriptBytes {
 		return s, fmt.Errorf("exceeds %d bytes", maxScriptBytes)
+	}
+	if !utf8.Valid(data) {
+		return s, errors.New("script must be valid UTF-8")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
