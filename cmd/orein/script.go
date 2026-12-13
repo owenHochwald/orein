@@ -23,33 +23,58 @@ type script struct {
 	Results []harness.CheckResult `json:"results"`
 }
 
-func runScript(ctx context.Context, path string, stdout, stderr io.Writer) int {
-	s, err := readScript(path)
+type runOptions struct {
+	script       string
+	repository   string
+	verification string
+}
+
+func runScript(ctx context.Context, options runOptions, stdout, stderr io.Writer) (code int) {
+	s, err := readScript(options.script)
 	if err != nil {
 		fmt.Fprintln(stderr, "script:", err)
 		return 1
 	}
 
 	config := harness.Config{Task: s.Task, Check: s.Check, Limits: harness.DefaultLimits()}
+	if options.repository != "" {
+		workspace, err := harness.OpenWorkspace(ctx, options.repository)
+		if err != nil {
+			return runFailure(stderr, err)
+		}
+		defer func() {
+			if err := workspace.Close(); err != nil {
+				fmt.Fprintln(stderr, err)
+				code = 1
+			}
+		}()
+		config.Fixture = &harness.FixtureExecution{
+			Workspace: workspace, Verification: options.verification, Approve: approveOnTerminal,
+		}
+	}
 	encoder := json.NewEncoder(stdout)
 	outcome, err := harness.Run(ctx, config, harness.ScriptedModel(s.Turns), harness.ScriptedRunner(s.Results), func(event harness.Event) error {
 		return encoder.Encode(event)
 	})
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		switch {
-		case errors.Is(err, context.Canceled):
-			return 130
-		case errors.Is(err, harness.ErrLimit):
-			return 4
-		default:
-			return 1
-		}
+		return runFailure(stderr, err)
 	}
 	if outcome.LastCheck != nil && outcome.LastCheck.ExitCode != 0 {
 		return 3
 	}
 	return 2
+}
+
+func runFailure(stderr io.Writer, err error) int {
+	fmt.Fprintln(stderr, err)
+	switch {
+	case errors.Is(err, context.Canceled):
+		return 130
+	case errors.Is(err, harness.ErrLimit):
+		return 4
+	default:
+		return 1
+	}
 }
 
 func readScript(path string) (script, error) {

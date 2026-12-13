@@ -46,7 +46,10 @@ func run() error {
 		{"never_spend_calls", "run.go", "TestRunBudgets", "calls -= uint(len(turn.Calls))", "calls -= 0"},
 		{"allow_duplicate_id", "run.go", "TestRunRejectsInvalidTurnBeforeDispatch", "ids[call.ID]; seen", "ids[call.ID]; seen && false"},
 		{"allow_invalid_utf8_args", "run.go", "TestRunCheckArgumentEncoding", "!utf8.Valid(raw) ||", "(!utf8.Valid(raw) && false) ||"},
-		{"dispatch_after_intent_error", "run.go", "TestRunJournalFailureStopsEffects", "Event{Kind: EventIntent, Call: &call}); err != nil", "Event{Kind: EventIntent, Call: &call}); err != nil && false"},
+		{"dispatch_after_intent_error", "run.go", "TestRunJournalFailureStopsEffects", "appendEvent(journal, intent); err != nil", "appendEvent(journal, intent); err != nil && false"},
+		{"ignore_declined_bash", "policy.go", "TestFixturePolicyBeforeEffect", "f.Approve(ctx, action); err != nil", "f.Approve(ctx, action); err != nil && false"},
+		{"allow_dirty_fixture", "workspace.go", "TestWorkspaceRefusesDirtyCheckout", "if status != \"\"", "if status != \"\" && false"},
+		{"unbounded_process_capture", "process.go", "TestProcessBoundsBothStreams", "min(len(p), outputLimit-len(c.data))", "len(p)"},
 	} {
 		if !passed[mutant.test] {
 			out, err := test(mutant.test, "")

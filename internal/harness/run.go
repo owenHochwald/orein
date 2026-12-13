@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -16,12 +17,12 @@ var (
 )
 
 type Limits struct {
-	Turns        uint
-	Calls        uint
-	ActiveTime   time.Duration
-	CheckTime    time.Duration
-	OutputTokens uint
-	TotalTokens  uint
+	Turns        uint          `json:"turns"`
+	Calls        uint          `json:"calls"`
+	ActiveTime   time.Duration `json:"active_time_ns"`
+	CheckTime    time.Duration `json:"check_time_ns"`
+	OutputTokens uint          `json:"output_tokens"`
+	TotalTokens  uint          `json:"total_tokens"`
 }
 
 func DefaultLimits() Limits {
@@ -33,9 +34,10 @@ func DefaultLimits() Limits {
 }
 
 type Config struct {
-	Task   string
-	Check  string
-	Limits Limits
+	Task    string
+	Check   string
+	Limits  Limits
+	Fixture *FixtureExecution
 }
 
 type Outcome struct {
@@ -45,16 +47,19 @@ type Outcome struct {
 type EventKind string
 
 const (
-	EventTurn   EventKind = "turn"
-	EventIntent EventKind = "intent"
-	EventResult EventKind = "result"
+	EventSession EventKind = "session"
+	EventTurn    EventKind = "turn"
+	EventIntent  EventKind = "intent"
+	EventResult  EventKind = "result"
 )
 
 type Event struct {
-	Kind   EventKind `json:"kind"`
-	Turn   *Turn     `json:"turn,omitempty"`
-	Call   *Call     `json:"call,omitempty"`
-	Result *Result   `json:"result,omitempty"`
+	Kind    EventKind       `json:"kind"`
+	Session *FixtureSession `json:"session,omitempty"`
+	Turn    *Turn           `json:"turn,omitempty"`
+	Call    *Call           `json:"call,omitempty"`
+	Action  *Action         `json:"action,omitempty"`
+	Result  *Result         `json:"result,omitempty"`
 }
 
 // Journal appends events synchronously in run order. An error stops the run.
@@ -72,6 +77,21 @@ func Run(ctx context.Context, config Config, model Model, runner Runner, journal
 	ids := make(map[string]struct{})
 	var outcome Outcome
 	var history []Exchange
+	fixture := config.Fixture
+	if fixture != nil {
+		configured := *fixture
+		fixture = &configured
+		if err := context.Cause(ctx); err != nil {
+			return outcome, err
+		}
+		session, err := fixture.session(config)
+		if err != nil {
+			return outcome, err
+		}
+		if err := appendEvent(journal, Event{Kind: EventSession, Session: &session}); err != nil {
+			return outcome, err
+		}
+	}
 	for {
 		if err := context.Cause(ctx); err != nil {
 			return outcome, err
@@ -106,7 +126,7 @@ func Run(ctx context.Context, config Config, model Model, runner Runner, journal
 		if uint(len(turn.Calls)) > calls {
 			return outcome, fmt.Errorf("%w: calls", ErrLimit)
 		}
-		args, err := validateCalls(turn.Calls, config.Check, ids)
+		args, err := validateCalls(turn.Calls, config.Check, fixture != nil, ids)
 		if err != nil {
 			return outcome, err
 		}
@@ -123,23 +143,41 @@ func Run(ctx context.Context, config Config, model Model, runner Runner, journal
 			if err := context.Cause(ctx); err != nil {
 				return outcome, err
 			}
-			if err := appendEvent(journal, Event{Kind: EventIntent, Call: &call}); err != nil {
+			intent := Event{Kind: EventIntent, Call: &call}
+			selectedRunner := runner
+			if fixture != nil {
+				action, err := fixture.authorize(ctx, call.Name, args[i].command)
+				if err != nil {
+					return outcome, err
+				}
+				recorded := action
+				intent.Action = &recorded
+				selectedRunner = func(ctx context.Context, _ CheckArgs) (CheckResult, error) {
+					return fixture.Workspace.bash(ctx, action)
+				}
+			}
+			if err := appendEvent(journal, intent); err != nil {
 				return outcome, err
 			}
-			check, runErr := runCheck(ctx, limits.CheckTime, runner, args[i])
+			check, runErr := runCheck(ctx, limits.CheckTime, selectedRunner, args[i].check)
 			result := Result{CallID: call.ID}
-			if runErr == nil {
-				result.Check = &check
-			} else {
+			switch {
+			case runErr != nil:
 				result.Error = runErr.Error()
+			case call.Name == ToolBash:
+				result.Bash = &check
+			default:
+				result.Check = &check
 			}
 			if err := appendEvent(journal, Event{Kind: EventResult, Result: &result}); err != nil {
 				return outcome, err
 			}
 			if runErr != nil {
-				return outcome, fmt.Errorf("check %q: %w", call.ID, runErr)
+				return outcome, fmt.Errorf("%s %q: %w", call.Name, call.ID, runErr)
 			}
-			outcome.LastCheck = result.Check
+			if result.Check != nil {
+				outcome.LastCheck = result.Check
+			}
 			exchange.Results = append(exchange.Results, result)
 		}
 		history = append(history, exchange)
@@ -167,9 +205,14 @@ func runCheck(ctx context.Context, timeout time.Duration, runner Runner, args Ch
 	return result, err
 }
 
+type callArgs struct {
+	check   CheckArgs
+	command string
+}
+
 // Preflight the entire turn before recording any intent or dispatching any call.
-func validateCalls(calls []Call, check string, ids map[string]struct{}) ([]CheckArgs, error) {
-	args := make([]CheckArgs, 0, len(calls))
+func validateCalls(calls []Call, check string, fixture bool, ids map[string]struct{}) ([]callArgs, error) {
+	args := make([]callArgs, 0, len(calls))
 	for _, call := range calls {
 		if !validID(call.ID) {
 			return nil, fmt.Errorf("%w: invalid call ID", ErrInvalidTurn)
@@ -178,13 +221,22 @@ func validateCalls(calls []Call, check string, ids map[string]struct{}) ([]Check
 			return nil, fmt.Errorf("%w: duplicate call ID %q", ErrInvalidTurn, call.ID)
 		}
 		ids[call.ID] = struct{}{}
-		if call.Name != ToolCheck {
+		switch {
+		case call.Name == ToolCheck:
+			name, valid := parseStringArg(call.Args, "name")
+			if !valid || name != check {
+				return nil, fmt.Errorf("%w: expected configured check name for call %q", ErrInvalidTurn, call.ID)
+			}
+			args = append(args, callArgs{check: CheckArgs{Name: check}})
+		case call.Name == ToolBash && fixture:
+			command, valid := parseStringArg(call.Args, "command")
+			if !valid || strings.TrimSpace(command) == "" || strings.ContainsRune(command, 0) {
+				return nil, fmt.Errorf("%w: expected Bash command for call %q", ErrInvalidTurn, call.ID)
+			}
+			args = append(args, callArgs{command: command})
+		default:
 			return nil, fmt.Errorf("%w: unknown tool for call %q", ErrInvalidTurn, call.ID)
 		}
-		if !validCheckArgs(call.Args, check) {
-			return nil, fmt.Errorf("%w: expected configured check name for call %q", ErrInvalidTurn, call.ID)
-		}
-		args = append(args, CheckArgs{Name: check})
 	}
 	return args, nil
 }
@@ -201,19 +253,20 @@ func validID(id string) bool {
 	return true
 }
 
-func validCheckArgs(raw json.RawMessage, check string) bool {
-	if check == "" || !utf8.Valid(raw) || !json.Valid(raw) {
-		return false
+func parseStringArg(raw json.RawMessage, key string) (string, bool) {
+	if !utf8.Valid(raw) || !json.Valid(raw) {
+		return "", false
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	start, _ := d.Token()
 	if start != json.Delim('{') {
-		return false
+		return "", false
 	}
-	key, _ := d.Token()
-	if key != "name" {
-		return false
+	field, _ := d.Token()
+	if field != key {
+		return "", false
 	}
-	var name string
-	return d.Decode(&name) == nil && name == check && !d.More()
+	var value string
+	valid := d.Decode(&value) == nil && value != "" && !d.More()
+	return value, valid
 }

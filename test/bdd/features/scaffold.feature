@@ -14,3 +14,9 @@ Feature: Run Orein offline
     Then the exit code is 3
     And the output contains "first-attempt success counted as a retry"
     And the output contains "The retry counter check failed."
+
+  Scenario: Deny scripted Bash in a trusted fixture without interactive approval
+    When I run a fixture Bash proposal without a terminal
+    Then the exit code is 1
+    And the output contains "action denied"
+    And the fixture counter is unchanged

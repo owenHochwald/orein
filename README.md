@@ -2,13 +2,24 @@
 
 Owen + rein. A tiny Go coding harness for learning how little runtime a capable model actually needs.
 
-**Status:** The CLI runs an offline scripted model with fake checks.
+**Status:** The CLI runs an offline scripted model with fake checks by default. It also supports approved local execution against synthetic Git fixtures on Linux and macOS.
 
 ```sh
 go run ./cmd/orein run --script test/fixtures/failed-check.json
 ```
 
 The script is a regular JSON file of up to 1 MiB. It supplies a task, a check name, model turns, and fake check results in dispatch order. The CLI emits JSONL turn, intent, and result events on stdout. A complete run exits 3 when its last check failed and 2 when it ends with an unverified proposal. Exit 4 means a run budget was exceeded, 130 means interrupted, and 1 reports an invalid script, rejected turn, or infrastructure error. Build the binary directly to inspect its exit code.
+
+## Trusted local fixtures
+
+```sh
+orein run --script test/fixtures/failed-check.json \
+  --trusted-fixture /path/to/clean/synthetic-fixture --check 'cat counter.txt'
+```
+
+The fixture mode checks out the source HEAD in a temporary detached worktree and emits a session event with its base and configuration. The host's `--check` command authorizes only the script's named `check` operation. A scripted `bash` call with `{"command":"..."}` requires a fresh foreground-terminal approval for its exact command and worktree directory. Without a terminal, Bash proposals are denied even if their command matches `--check`.
+
+The worktree is a separate checkout, **not a sandbox**. Use only synthetic, trusted local repositories and commands. The runner gives each command a temporary HOME, a minimal environment, closed stdin, and a 64 KiB capture limit per stream. It cancels processes that remain in the command's group. A command still has the user's filesystem and network access, and can deliberately leave its process group. The CLI removes the worktree after the run, including its changes. The trace remains on stdout.
 
 ## First build
 

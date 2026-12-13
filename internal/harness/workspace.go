@@ -1,0 +1,152 @@
+package harness
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const gitTimeout = 30 * time.Second
+
+type Workspace struct {
+	root string
+	repo string
+	dir  string
+	home string
+	base string
+}
+
+// OpenWorkspace checks out the recorded HEAD of a trusted local fixture.
+// The linked worktree separates ordinary edits from the source checkout.
+func OpenWorkspace(ctx context.Context, repository string) (*Workspace, error) {
+	repo, err := filepath.Abs(repository)
+	if err != nil {
+		return nil, err
+	}
+	repo, err = filepath.EvalSymlinks(repo)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.MkdirTemp("", "orein-fixture-")
+	if err != nil {
+		return nil, err
+	}
+	// Git reports registered paths with symlinks resolved.
+	canonicalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, errors.Join(err, os.RemoveAll(root))
+	}
+	w := &Workspace{
+		root: canonicalRoot, repo: repo,
+		dir:  filepath.Join(canonicalRoot, "worktree"),
+		home: filepath.Join(canonicalRoot, "home"),
+	}
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	if err := w.prepare(ctx); err != nil {
+		return nil, errors.Join(err, w.Close())
+	}
+	return w, nil
+}
+
+func (w *Workspace) prepare(ctx context.Context) error {
+	if err := os.Mkdir(w.home, 0o700); err != nil {
+		return err
+	}
+	top, err := w.git(ctx, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSuffix(top, "\n") != w.repo {
+		return errors.New("trusted fixture must be the Git checkout root")
+	}
+	// Filters can invoke external programs during status and checkout.
+	filters, err := w.gitProcess(ctx, "config", "--name-only", "--get-regexp", `^filter\.`)
+	if err != nil {
+		return err
+	}
+	switch filters.ExitCode {
+	case 0:
+		return errors.New("trusted fixture has configured Git filters")
+	case 1: // No matching keys.
+		if filters.Stderr != "" {
+			return fmt.Errorf("inspect Git filters: %q", filters.Stderr)
+		}
+	default:
+		return fmt.Errorf("inspect Git filters: exit %d: %q", filters.ExitCode, filters.Stderr)
+	}
+	base, err := w.git(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return err
+	}
+	index, err := w.git(ctx, "ls-files", "--stage", "-z")
+	if err != nil {
+		return err
+	}
+	for _, entry := range strings.Split(index, "\x00") {
+		if strings.HasPrefix(entry, "160000 ") {
+			return errors.New("trusted fixtures with submodules are unsupported")
+		}
+	}
+	status, err := w.git(ctx, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
+	if err != nil {
+		return err
+	}
+	if status != "" {
+		return errors.New("dirty checkout: trusted fixture must be clean")
+	}
+	w.base = strings.TrimSuffix(base, "\n")
+	_, err = w.git(ctx, "worktree", "add", "--detach", "--", w.dir, w.base)
+	return err
+}
+
+func (w *Workspace) Close() error {
+	// A canceled run still gets an independent, bounded cleanup attempt.
+	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	defer cancel()
+	if w.base != "" {
+		list, err := w.git(ctx, "worktree", "list", "--porcelain", "-z")
+		if err != nil {
+			return fmt.Errorf("inspect temporary worktree %q: %w", w.dir, err)
+		}
+		for _, line := range strings.Split(list, "\x00") {
+			if line == "worktree "+w.dir {
+				if _, err := w.git(ctx, "worktree", "remove", "--force", "--", w.dir); err != nil {
+					return fmt.Errorf("remove temporary worktree %q: %w", w.dir, err)
+				}
+				break
+			}
+		}
+	}
+	return os.RemoveAll(w.root)
+}
+
+func (w *Workspace) git(ctx context.Context, args ...string) (string, error) {
+	result, err := w.gitProcess(ctx, args...)
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w", args[0], err)
+	}
+	if result.ExitCode != 0 {
+		return "", fmt.Errorf("git %s: exit %d: %q", args[0], result.ExitCode, result.Stderr)
+	}
+	if result.OutputTruncated {
+		return "", fmt.Errorf("git %s: output exceeded capture limit", args[0])
+	}
+	return result.Output, nil
+}
+
+func (w *Workspace) gitProcess(ctx context.Context, args ...string) (CommandResult, error) {
+	options := []string{
+		"--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+		"-c", "submodule.recurse=false",
+	}
+	return runProcess(ctx, w.repo, localEnv(w.home), "/usr/bin/git", append(options, args...)...)
+}
+
+func (w *Workspace) bash(ctx context.Context, action Action) (CommandResult, error) {
+	return runProcess(ctx, action.Directory, localEnv(w.home), "/bin/bash", "--noprofile", "--norc", "-c", action.Command)
+}

@@ -36,7 +36,10 @@ type Usage struct {
 
 type ToolName string
 
-const ToolCheck ToolName = "check"
+const (
+	ToolCheck ToolName = "check"
+	ToolBash  ToolName = "bash"
+)
 
 type Call struct {
 	ID   string          `json:"id"`
@@ -48,15 +51,21 @@ type CheckArgs struct {
 	Name string `json:"name"`
 }
 
-type CheckResult struct {
-	ExitCode int    `json:"exit_code"`
-	Output   string `json:"output"`
+type CommandResult struct {
+	ExitCode        int    `json:"exit_code"`
+	Output          string `json:"output"`
+	Stderr          string `json:"stderr,omitempty"`
+	OutputTruncated bool   `json:"output_truncated,omitempty"`
+	StderrTruncated bool   `json:"stderr_truncated,omitempty"`
 }
 
+type CheckResult = CommandResult
+
 type Result struct {
-	CallID string       `json:"call_id"`
-	Check  *CheckResult `json:"check,omitempty"`
-	Error  string       `json:"error,omitempty"`
+	CallID string         `json:"call_id"`
+	Check  *CheckResult   `json:"check,omitempty"`
+	Bash   *CommandResult `json:"bash,omitempty"`
+	Error  string         `json:"error,omitempty"`
 }
 
 type Runner func(context.Context, CheckArgs) (CheckResult, error)
@@ -118,6 +127,10 @@ func cloneHistory(history []Exchange) []Exchange {
 			if check := copy[i].Results[j].Check; check != nil {
 				result := *check
 				copy[i].Results[j].Check = &result
+			}
+			if bash := copy[i].Results[j].Bash; bash != nil {
+				result := *bash
+				copy[i].Results[j].Bash = &result
 			}
 		}
 	}
