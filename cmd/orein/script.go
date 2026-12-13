@@ -29,18 +29,36 @@ type runOptions struct {
 	task         string
 	repository   string
 	verification string
+	journal      string
 }
 
 func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) (code int) {
 	var failure error
+	var workspace *harness.Workspace
+	var durable *harness.FileJournal
+	var trace *runTrace
 	defer func() {
+		if workspace != nil {
+			if err := workspace.Close(); err != nil {
+				if trace == nil || trace.interrupted == nil {
+					failure = errors.Join(failure, err)
+				}
+				code = 1
+			}
+		}
+		if durable != nil {
+			if err := errors.Join(durable.Finish(code), durable.Close()); err != nil {
+				failure = errors.Join(failure, fmt.Errorf("finish journal: %w", err))
+				code = 1
+			}
+		}
 		if failure == nil {
 			return
 		}
-		if options.repository == "" {
+		if options.repository == "" && options.journal == "" {
 			fmt.Fprintln(stderr, failure)
 		} else {
-			writeFixtureDiagnostic(stderr, failure)
+			writeRunDiagnostic(stderr, failure)
 		}
 	}()
 	config := harness.Config{Limits: harness.DefaultLimits()}
@@ -71,31 +89,45 @@ func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) 
 		model, runner = harness.ScriptedModel(s.Turns), harness.ScriptedRunner(s.Results)
 	}
 
-	encoder := json.NewEncoder(stdout)
-	journal := harness.Journal(func(event harness.Event) error { return encoder.Encode(event) })
-	var trace *fixtureTrace
 	if options.repository != "" {
-		workspace, err := harness.OpenWorkspace(ctx, options.repository)
+		var err error
+		workspace, err = harness.OpenWorkspace(ctx, options.repository)
 		if err != nil {
 			failure = err
 			return runExitCode(err)
 		}
-		defer func() {
-			if err := workspace.Close(); err != nil {
-				if trace == nil || trace.interrupted == nil {
-					failure = errors.Join(failure, err)
-				}
-				code = 1
-			}
-		}()
 		config.Fixture = &harness.FixtureExecution{
 			Workspace: workspace, Verification: options.verification, Approve: approveOnTerminal,
 		}
+	}
+	if workspace != nil || options.journal != "" {
+		var err error
+		config.JournalPath, err = harness.JournalPath(options.journal, workspace)
+		if err == nil {
+			durable, err = harness.CreateJournal(config.JournalPath, harness.JournalStart{
+				Task: config.Task, Check: config.Check, ModelID: config.ModelID, Limits: config.Limits,
+				Fixture: workspace != nil,
+			})
+		}
+		if err != nil {
+			failure = fmt.Errorf("create journal: %w", err)
+			return 1
+		}
+	}
+
+	encoder := json.NewEncoder(stdout)
+	journal := harness.Journal(func(event harness.Event) error { return encoder.Encode(event) })
+	if durable != nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeoutCause(ctx, config.Limits.ActiveTime, harness.ErrLimit)
 		defer cancel()
-		trace = &fixtureTrace{ctx: ctx, encoder: encoder}
-		journal = trace.append
+		trace = &runTrace{ctx: ctx, encoder: encoder}
+		journal = func(event harness.Event) error {
+			if err := durable.Append(event); err != nil {
+				return err
+			}
+			return trace.append(event)
+		}
 	}
 	outcome, err := harness.Run(ctx, config, model, runner, journal)
 	if err != nil {

@@ -12,7 +12,7 @@ import (
 )
 
 const version = "0.0.0-dev"
-const usage = "Usage: orein [help|version|run --script FILE [--trusted-fixture REPO [--check COMMAND]]]\n       orein run --openai --task TASK --trusted-fixture REPO [--check COMMAND]\nThe scripted run defaults to fake checks.\n"
+const usage = "Usage: orein [help|version]\n       orein run --script FILE [--trusted-fixture REPO [--check COMMAND]] [--journal FILE]\n       orein run --openai --task TASK --trusted-fixture REPO [--check COMMAND] [--journal FILE]\n       orein resume JOURNAL\nThe scripted run defaults to fake checks.\n"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -27,6 +27,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, version)
 		return 0
 	}
+	if len(args) == 2 && args[0] == "resume" {
+		return resume(args[1], stdout, stderr)
+	}
 	if len(args) > 1 && args[0] == "run" {
 		flags := flag.NewFlagSet("run", flag.ContinueOnError)
 		flags.SetOutput(stderr)
@@ -36,6 +39,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		flags.StringVar(&options.task, "task", "", "task for the OpenAI model")
 		flags.StringVar(&options.repository, "trusted-fixture", "", "local synthetic Git checkout")
 		flags.StringVar(&options.verification, "check", "", "host-authorized verification command")
+		flags.StringVar(&options.journal, "journal", "", "path to a new durable journal")
 		if err := flags.Parse(args[1:]); err != nil {
 			return 2
 		}
