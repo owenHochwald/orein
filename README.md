@@ -68,6 +68,8 @@ Run `orein eval --variant tools --seed 7` to compare the permission-gated Bash b
 
 Run `orein eval --variant context --seed 8` to compare full history and compaction under the same tiny request window. The expected full-history stops yield exit 3 and the report includes both variants. For a scripted `run`, `--context-bytes N --compact` enables compaction. The byte cap also works by itself. Compaction changes the model request projection and leaves the raw journal intact.
 
+Run `go run ./cmd/issue-experiment compare --seed 10` for the separate, read-only mock issue comparison. It uses one embedded fixture and an independent grader across the issue CLI, native typed lookup, and local MCP stdio wrapper. The report includes per-trial latency, context bytes, and failure signals. See the [experiment and raw results](docs/experiments.md#mock-issue-interfaces).
+
 ## OpenAI provider
 
 ```sh

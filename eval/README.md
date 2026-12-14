@@ -17,3 +17,5 @@ The grader checks the complete fixture file inventory before scoring, including 
 The `tools` variant pairs the permission-gated Bash baseline with Bash plus rooted file tools. It uses the same base fixtures and independent oracles. See the [tool comparison protocol and reproduction command](../docs/experiments.md#tool-surface-comparison).
 
 The `context` variant pairs full history with deterministic compaction. It puts the retry and flag fixtures through six check observations under the same tiny window and reuses their independent Go oracles. See the [context comparison protocol and raw evidence](../docs/experiments.md#context-compaction).
+
+The separate mock issue executable compares the JSON CLI, native typed lookup and MCP stdio wrapper against one embedded synthetic tracker. See the [reproduction command, read-only policy and raw trial rows](../docs/experiments.md#mock-issue-interfaces).

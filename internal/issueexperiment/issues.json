@@ -1,0 +1,23 @@
+[
+  {
+    "id": 17,
+    "title": "Retry counter counts successful attempts",
+    "body": "First-attempt success should report zero retries. Two failures followed by success should report two retries.",
+    "state": "open",
+    "labels": ["bug", "testing"]
+  },
+  {
+    "id": 23,
+    "title": "Rename the wait flag",
+    "body": "Use --delay in help and argument parsing. Preserve the current default.",
+    "state": "open",
+    "labels": ["cli"]
+  },
+  {
+    "id": 41,
+    "title": "Preserve the CSV header",
+    "body": "Keep the header when the input has no data rows. Add a regression for empty input.",
+    "state": "closed",
+    "labels": ["io", "testing"]
+  }
+]
