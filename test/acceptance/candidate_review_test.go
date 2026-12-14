@@ -93,6 +93,25 @@ fi`
 	}
 }
 
+func TestCandidateVerificationRejectsChangedPermissions(t *testing.T) {
+	bin, repo := buildCLI(t), fixture.NewRepo(t)
+	check := `set -eu
+if test "$(cat counter.txt)" = original; then
+  printf 'changed\n' > counter.txt
+elif test -n "$(find counter.txt -perm 600)"; then
+  chmod 644 counter.txt
+  test -n "$(find counter.txt -perm 644)"
+else
+  chmod 600 counter.txt
+  test -n "$(find counter.txt -perm 600)"
+fi`
+	journal, _ := runCandidate(t, bin, repo, check, 1)
+	view := inspectCandidate(t, bin, repo, journal)
+	if view.Verified || view.Verification.Result.ExitCode != 0 || view.Verification.Error == "" {
+		t.Fatalf("changed permissions must invalidate the successful command: %+v", view)
+	}
+}
+
 func TestCandidateApplyRejectsHiddenExecutableBitChange(t *testing.T) {
 	bin, repo := buildCLI(t), fixture.NewRepo(t)
 	path := filepath.Join(repo.Dir, "fixture-mode.txt")

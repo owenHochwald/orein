@@ -149,6 +149,24 @@ func (i *candidateIndex) rawTree(ctx context.Context, dir string) (string, error
 	return i.git(ctx, i.empty, "write-tree")
 }
 
+func (i *candidateIndex) fileModes(ctx context.Context, dir string) (string, error) {
+	files, err := i.git(ctx, dir, "ls-files", "-z")
+	if err != nil || files == "" {
+		return "", err
+	}
+	// The tree hash captures executable bits. Check the rest of each file's
+	// mode too, since a local check can observe permissions Git cannot store.
+	var modes strings.Builder
+	for _, path := range strings.Split(strings.TrimSuffix(files, "\x00"), "\x00") {
+		info, err := os.Lstat(filepath.Join(dir, path))
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&modes, "%o\x00", info.Mode())
+	}
+	return modes.String(), nil
+}
+
 func (i *candidateIndex) patch(ctx context.Context) ([]byte, error) {
 	raw, err := i.git(ctx, i.empty, "diff", "--cached", "--raw", "--no-renames", "-z", i.base, "--")
 	if err != nil {
@@ -232,6 +250,7 @@ func (i *candidateIndex) apply(ctx context.Context, dir, path string, checkOnly 
 
 type verificationSnapshot struct {
 	tree    string
+	modes   string
 	head    string
 	headRef string
 	index   string
@@ -249,6 +268,10 @@ func captureVerificationSnapshot(ctx context.Context, w *Workspace) (verificatio
 		return verificationSnapshot{}, err
 	}
 	tree, err := raw.rawTree(ctx, w.dir)
+	if err != nil {
+		return verificationSnapshot{}, err
+	}
+	modes, err := raw.fileModes(ctx, w.dir)
 	if err != nil {
 		return verificationSnapshot{}, err
 	}
@@ -270,5 +293,5 @@ func captureVerificationSnapshot(ctx context.Context, w *Workspace) (verificatio
 	if err != nil {
 		return verificationSnapshot{}, err
 	}
-	return verificationSnapshot{tree: tree, head: head, headRef: ref, index: index, config: config}, nil
+	return verificationSnapshot{tree: tree, modes: modes, head: head, headRef: ref, index: index, config: config}, nil
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/owenHochwald/orein/test/fixture"
 )
@@ -45,6 +46,28 @@ func TestCandidateSnapshotRejectsNewSymlink(t *testing.T) {
 	}
 	if _, err := snapshotCandidate(context.Background(), w); err == nil || !strings.Contains(err.Error(), "regular file") {
 		t.Fatalf("snapshot accepted a symlink: %v", err)
+	}
+}
+
+func TestCandidateVerificationRejectsChangedFileMode(t *testing.T) {
+	repo := fixture.NewRepo(t)
+	w := testCandidateWorkspace(t, repo)
+	if err := os.WriteFile(filepath.Join(w.dir, "counter.txt"), []byte("changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check := `if test -n "$(find counter.txt -perm 600)"; then chmod 644 counter.txt; else chmod 600 counter.txt; fi`
+	var verification *CandidateVerification
+	code, err := CompleteCandidate(context.Background(), w, check, 5*time.Second, 2, func(event Event) error {
+		if event.Kind == EventVerification {
+			verification = event.Verification
+		}
+		return nil
+	})
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "files or Git state changed") {
+		t.Fatalf("successful check that changed a file mode was accepted: %d, %v", code, err)
+	}
+	if verification == nil || verification.Error == "" || verification.Result == nil || verification.Result.ExitCode != 0 {
+		t.Fatalf("expected a recorded zero exit with invalidated verification: %+v", verification)
 	}
 }
 
