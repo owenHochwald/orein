@@ -72,6 +72,7 @@ func run() error {
 		{"allow_overlapping_exact_edit", "file_tools.go", "TestExactEditRefusesStaleAndOverlappingPreimages", "bytes.Contains(data[i+1:], old)", "bytes.Contains(data[i+1:], old) && false"},
 		{"follow_rooted_file_parent_symlink", "file_tools.go", "TestRootedFileToolsRefuseRedirectedPaths", "if !checkFileAncestors(root, name)", "if !checkFileAncestors(root, name) && false"},
 		{"edit_without_durable_intent", "run.go", "TestFileEditRequiresDurableIntentAndOptIn", "appendEvent(journal, Event{Kind: EventIntent, Call: &call, Action: &action}); err != nil", "appendEvent(journal, Event{Kind: EventIntent, Call: &call, Action: &action}); err != nil && false"},
+		{"normalize_malformed_edit_preimage", "file_tools.go", "TestExactEditDoesNotNormalizeMalformedUnicode", "!validFileUnicodeEscapes(raw)", "(!validFileUnicodeEscapes(raw) && false)"},
 	} {
 		if !passed[mutant.test] {
 			out, err := test(mutant.test, "")

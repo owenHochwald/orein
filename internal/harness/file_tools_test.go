@@ -3,6 +3,7 @@ package harness
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -210,6 +211,32 @@ func TestFileArgumentValidation(t *testing.T) {
 	} {
 		if _, ok := parseFileAction(ToolRead, json.RawMessage(raw)); ok {
 			t.Fatalf("accepted invalid arguments %s", raw)
+		}
+	}
+}
+
+func TestExactEditDoesNotNormalizeMalformedUnicode(t *testing.T) {
+	w := testCandidateWorkspace(t, fixture.NewRepo(t))
+	name := filepath.Join(w.dir, "counter.txt")
+	const original = "status: \uFFFD\n"
+	if err := os.WriteFile(name, []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, malformed := range []string{`\ud800`, `\udc00`, `\ud800\u0041`, `\ud800\\udc00`} {
+		raw := json.RawMessage(fmt.Sprintf(`{"path":"counter.txt","sha256":%q,"old":"%s","new":"changed"}`, journalDigest([]byte(original)), malformed))
+		turns := []Turn{{Calls: []Call{{ID: "edit", Name: ToolEdit, Args: raw}}}, {Text: "done"}}
+		config := Config{Task: "fixture", Limits: DefaultLimits(), Fixture: &FixtureExecution{Workspace: w, FileTools: true}}
+		_, err := Run(t.Context(), config, ScriptedModel(turns), nil, func(Event) error { return nil })
+		if !errors.Is(err, ErrInvalidTurn) {
+			t.Fatalf("malformed preimage %q was not rejected: %v", malformed, err)
+		}
+		assertFileToolBytes(t, name, original)
+	}
+	for raw, want := range map[string]string{`\ud83d\ude42`: "🙂", `\ufffd`: "\uFFFD", "\uFFFD": "\uFFFD", `\\ud800`: `\ud800`} {
+		arg := json.RawMessage(fmt.Sprintf(`{"path":"counter.txt","sha256":%q,"old":"%s","new":"changed"}`, journalDigest([]byte(original)), raw))
+		action, ok := parseFileAction(ToolEdit, arg)
+		if !ok || action.Old != want {
+			t.Fatalf("valid preimage %q decoded as %q, %t", raw, action.Old, ok)
 		}
 	}
 }

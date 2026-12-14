@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"syscall"
 	"unicode/utf8"
@@ -40,7 +41,7 @@ func isFileTool(tool ToolName) bool { return tool == ToolRead || tool == ToolEdi
 
 func parseFileAction(tool ToolName, raw json.RawMessage) (FileAction, bool) {
 	var a FileAction
-	if !utf8.Valid(raw) || !json.Valid(raw) || len(raw) > 4*outputLimit {
+	if len(raw) > 4*outputLimit || !utf8.Valid(raw) || !json.Valid(raw) || !validFileUnicodeEscapes(raw) {
 		return a, false
 	}
 	fields := []string{"path", "start", "lines"}
@@ -78,6 +79,38 @@ func parseFileAction(tool ToolName, raw json.RawMessage) (FileAction, bool) {
 	return a, validFileHash(a.SHA256) && a.Old != "" && a.Old != a.New &&
 		len(a.Old) <= outputLimit && len(a.New) <= outputLimit &&
 		!strings.ContainsRune(a.Old, 0) && !strings.ContainsRune(a.New, 0)
+}
+
+// JSON syntax permits lone UTF-16 surrogate escapes. encoding/json decodes
+// them as U+FFFD, which could silently change the exact preimage being sought.
+// The caller has already checked JSON syntax, including escape lengths.
+func validFileUnicodeEscapes(raw []byte) bool {
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' {
+			continue
+		}
+		i++ // Consume ordinary escapes, including a literal backslash.
+		if raw[i] != 'u' {
+			continue
+		}
+		code, _ := strconv.ParseUint(string(raw[i+1:i+5]), 16, 16)
+		i += 4
+		if code >= 0xdc00 && code <= 0xdfff {
+			return false
+		}
+		if code < 0xd800 || code > 0xdbff {
+			continue
+		}
+		if i+6 >= len(raw) || raw[i+1] != '\\' || raw[i+2] != 'u' {
+			return false
+		}
+		low, _ := strconv.ParseUint(string(raw[i+3:i+7]), 16, 16)
+		if low < 0xdc00 || low > 0xdfff {
+			return false
+		}
+		i += 6
+	}
+	return true
 }
 
 // Restrict names to portable ASCII paths and keep Git metadata unreachable.
