@@ -94,7 +94,7 @@ func TestEvalValidatesTraceEvidence(t *testing.T) {
 	if !errors.Is(runErr, ErrDenied) || recordErr != nil || requests != 2 {
 		t.Fatalf("unexpected fixture run: %v, %v, %d requests", runErr, recordErr, requests)
 	}
-	evidence, err := inspectEvalTrace(events, w, f, limits, runErr)
+	evidence, err := inspectEvalTrace(events, w, f, "reference", limits, runErr)
 	if err != nil || evidence.policy != "denied" || evidence.metrics.DispatchedCalls != 1 ||
 		evidence.metrics.Results != 1 || evidence.metrics.ReportedUsage == nil || evidence.metrics.UsageUnknownTurns != 1 {
 		t.Fatalf("unexpected validated evidence: %+v, %v", evidence, err)
@@ -125,7 +125,7 @@ func TestEvalValidatesTraceEvidence(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := inspectEvalTrace(tc.edit(slices.Clone(events)), w, f, limits, runErr); err == nil {
+			if _, err := inspectEvalTrace(tc.edit(slices.Clone(events)), w, f, "reference", limits, runErr); err == nil {
 				t.Fatal("graded invalid evidence")
 			}
 		})

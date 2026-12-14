@@ -116,8 +116,9 @@ func Run(ctx context.Context, config Config, model Model, runner Runner, journal
 		}
 		turn, err := model.Next(ctx, Request{
 			Task: config.Task, Check: config.Check, MaxOutputTokens: allowance,
-			BashAvailable: fixture != nil,
-			History:       cloneHistory(history),
+			BashAvailable:      fixture != nil,
+			FileToolsAvailable: fixture != nil && fixture.FileTools,
+			History:            cloneHistory(history),
 		})
 		if cause := context.Cause(ctx); cause != nil {
 			return outcome, cause
@@ -138,7 +139,7 @@ func Run(ctx context.Context, config Config, model Model, runner Runner, journal
 		if uint(len(turn.Calls)) > calls {
 			return outcome, fmt.Errorf("%w: calls", ErrLimit)
 		}
-		args, err := validateCalls(turn.Calls, config.Check, fixture != nil, ids)
+		args, err := validateCalls(turn.Calls, config.Check, fixture != nil, fixture != nil && fixture.FileTools, ids)
 		if err != nil {
 			return outcome, err
 		}
@@ -154,6 +155,14 @@ func Run(ctx context.Context, config Config, model Model, runner Runner, journal
 		for i, call := range turn.Calls {
 			if err := context.Cause(ctx); err != nil {
 				return outcome, err
+			}
+			if isFileTool(call.Name) {
+				result, err := runFileCall(ctx, fixture, call, args[i].file, journal)
+				if err != nil {
+					return outcome, err
+				}
+				exchange.Results = append(exchange.Results, result)
+				continue
 			}
 			intent := Event{Kind: EventIntent, Call: &call}
 			selectedRunner := runner
@@ -196,6 +205,27 @@ func Run(ctx context.Context, config Config, model Model, runner Runner, journal
 	}
 }
 
+func runFileCall(ctx context.Context, fixture *FixtureExecution, call Call, args FileAction, journal Journal) (Result, error) {
+	result := Result{CallID: call.ID}
+	action, err := fixture.authorizeFile(ctx, args)
+	if err != nil {
+		return result, err
+	}
+	if err := appendEvent(journal, Event{Kind: EventIntent, Call: &call, Action: &action}); err != nil {
+		return result, err
+	}
+	observation, err := fixture.Workspace.fileTool(ctx, call.Name, args)
+	if err != nil {
+		result.Error = err.Error()
+	} else {
+		result.File = &observation
+	}
+	if logErr := appendEvent(journal, Event{Kind: EventResult, Result: &result}); logErr != nil {
+		return result, logErr
+	}
+	return result, err
+}
+
 func appendEvent(journal Journal, event Event) error {
 	if err := journal(event); err != nil {
 		// Storage failure is infrastructure failure, even during cancellation.
@@ -220,10 +250,11 @@ func runCheck(ctx context.Context, timeout time.Duration, runner Runner, args Ch
 type callArgs struct {
 	check   CheckArgs
 	command string
+	file    FileAction
 }
 
 // Preflight the entire turn before recording any intent or dispatching any call.
-func validateCalls(calls []Call, check string, fixture bool, ids map[string]struct{}) ([]callArgs, error) {
+func validateCalls(calls []Call, check string, fixture, fileTools bool, ids map[string]struct{}) ([]callArgs, error) {
 	args := make([]callArgs, 0, len(calls))
 	for _, call := range calls {
 		if !validID(call.ID) {
@@ -246,6 +277,12 @@ func validateCalls(calls []Call, check string, fixture bool, ids map[string]stru
 				return nil, fmt.Errorf("%w: expected Bash command for call %q", ErrInvalidTurn, call.ID)
 			}
 			args = append(args, callArgs{command: command})
+		case isFileTool(call.Name) && fixture && fileTools:
+			action, valid := parseFileAction(call.Name, call.Args)
+			if !valid {
+				return nil, fmt.Errorf("%w: invalid rooted file arguments for call %q", ErrInvalidTurn, call.ID)
+			}
+			args = append(args, callArgs{file: action})
 		default:
 			return nil, fmt.Errorf("%w: unknown tool for call %q", ErrInvalidTurn, call.ID)
 		}

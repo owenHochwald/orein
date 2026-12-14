@@ -11,8 +11,9 @@ import (
 var ErrDenied = errors.New("action denied")
 
 type Action struct {
-	Command   string `json:"command"`
-	Directory string `json:"directory"`
+	Command   string      `json:"command,omitempty"`
+	Directory string      `json:"directory"`
+	File      *FileAction `json:"file,omitempty"`
 }
 
 // Approver is supplied by the host. A nil approver denies model Bash.
@@ -22,6 +23,7 @@ type FixtureExecution struct {
 	Workspace    *Workspace
 	Verification string
 	Approve      Approver
+	FileTools    bool
 }
 
 type FixtureSession struct {
@@ -34,6 +36,7 @@ type FixtureSession struct {
 	Verification string `json:"verification,omitempty"`
 	Limits       Limits `json:"limits"`
 	Journal      string `json:"journal,omitempty"`
+	FileTools    bool   `json:"file_tools,omitempty"`
 }
 
 func (f FixtureExecution) session(config Config) (FixtureSession, error) {
@@ -46,8 +49,15 @@ func (f FixtureExecution) session(config Config) (FixtureSession, error) {
 	return FixtureSession{
 		Repository: f.Workspace.repo, Base: f.Workspace.base, Directory: f.Workspace.dir,
 		Task: config.Task, Check: config.Check, ModelID: config.ModelID, Verification: f.Verification, Limits: config.Limits,
-		Journal: config.JournalPath,
+		Journal: config.JournalPath, FileTools: f.FileTools,
 	}, nil
+}
+
+func (f FixtureExecution) authorizeFile(ctx context.Context, a FileAction) (Action, error) {
+	if !f.FileTools || !validFilePath(a.Path) {
+		return Action{}, fmt.Errorf("%w: rooted file tools require an opted-in fixture and a rooted path", ErrDenied)
+	}
+	return Action{Directory: f.Workspace.dir, File: &a}, context.Cause(ctx)
 }
 
 func (f FixtureExecution) authorize(ctx context.Context, tool ToolName, command string) (Action, error) {

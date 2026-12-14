@@ -31,6 +31,7 @@ type runOptions struct {
 	verification string
 	journal      string
 	candidate    bool
+	fileTools    bool
 }
 
 func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) (code int) {
@@ -98,7 +99,7 @@ func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) 
 			return runExitCode(err)
 		}
 		config.Fixture = &harness.FixtureExecution{
-			Workspace: workspace, Verification: options.verification, Approve: approveOnTerminal,
+			Workspace: workspace, Verification: options.verification, Approve: approveOnTerminal, FileTools: options.fileTools,
 		}
 	}
 	if workspace != nil || options.journal != "" {
@@ -107,7 +108,7 @@ func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) 
 		if err == nil {
 			durable, err = harness.CreateJournal(config.JournalPath, harness.JournalStart{
 				Task: config.Task, Check: config.Check, ModelID: config.ModelID, Limits: config.Limits,
-				Fixture: workspace != nil, Candidate: options.candidate,
+				Fixture: workspace != nil, Candidate: options.candidate, FileTools: options.fileTools,
 			})
 		}
 		if err != nil {

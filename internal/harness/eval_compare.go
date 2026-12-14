@@ -15,15 +15,19 @@ type EvalScore struct {
 type EvalPair struct {
 	Fixture    string          `json:"fixture"`
 	Repeat     int             `json:"repeat"`
-	Reference  int             `json:"reference_trial"`
-	Control    int             `json:"control_trial"`
+	Reference  int             `json:"reference_trial,omitempty"`
+	Control    int             `json:"control_trial,omitempty"`
+	Bash       int             `json:"bash_trial,omitempty"`
+	Precise    int             `json:"precise_trial,omitempty"`
 	Divergence *EvalDivergence `json:"first_trace_divergence"`
 }
 
 type EvalDivergence struct {
 	Seq       int             `json:"seq"`
-	Reference *evalTraceEvent `json:"reference"`
-	Control   *evalTraceEvent `json:"control"`
+	Reference *evalTraceEvent `json:"reference,omitempty"`
+	Control   *evalTraceEvent `json:"control,omitempty"`
+	Bash      *evalTraceEvent `json:"bash,omitempty"`
+	Precise   *evalTraceEvent `json:"precise,omitempty"`
 }
 
 func pairEvalTrials(trials []EvalTrial) []EvalPair {
@@ -36,10 +40,15 @@ func pairEvalTrials(trials []EvalTrial) []EvalPair {
 		k := key{fixture: trial.Fixture, repeat: trial.Repeat}
 		pair := index[k]
 		pair.Fixture, pair.Repeat = k.fixture, k.repeat
-		if trial.Variant == "reference" {
+		switch trial.Variant {
+		case "reference":
 			pair.Reference = i + 1
-		} else {
+		case "control":
 			pair.Control = i + 1
+		case evalBashOnly:
+			pair.Bash = i + 1
+		case evalPreciseTools:
+			pair.Precise = i + 1
 		}
 		index[k] = pair
 	}
@@ -47,6 +56,14 @@ func pairEvalTrials(trials []EvalTrial) []EvalPair {
 	for _, pair := range index {
 		if pair.Reference != 0 && pair.Control != 0 {
 			pair.Divergence = firstEvalDivergence(trials[pair.Reference-1].Trace, trials[pair.Control-1].Trace)
+			pairs = append(pairs, pair)
+		}
+		if pair.Bash != 0 && pair.Precise != 0 {
+			pair.Divergence = firstEvalDivergence(trials[pair.Bash-1].Trace, trials[pair.Precise-1].Trace)
+			if diff := pair.Divergence; diff != nil {
+				diff.Bash, diff.Precise = diff.Reference, diff.Control
+				diff.Reference, diff.Control = nil, nil
+			}
 			pairs = append(pairs, pair)
 		}
 	}
