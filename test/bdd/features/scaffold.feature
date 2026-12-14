@@ -31,3 +31,11 @@ Feature: Run Orein offline
     Then the exit code is 0
     And the output contains "finished"
     And the output contains "recovered_tail"
+
+  Scenario: Inspect a verified candidate before applying it
+    When I verify a fixture candidate
+    Then the exit code is 0
+    When I inspect the candidate patch
+    Then the exit code is 0
+    And the output contains "+changed"
+    And the fixture counter is unchanged

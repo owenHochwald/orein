@@ -61,6 +61,11 @@ func run() error {
 		{"allow_multiple_journal_writers", "journal.go", "TestJournalRefusesDuplicateWriter", "syscall.LOCK_EX|syscall.LOCK_NB", "syscall.LOCK_SH|syscall.LOCK_NB"},
 		{"ignore_journal_checksum", "journal.go", "TestJournalRejectsInteriorCorruption", "journalDigest(record.Event) != record.SHA256", "(journalDigest(record.Event) != record.SHA256 && false)"},
 		{"accept_mismatched_journal_result", "journal_replay.go", "TestJournalRejectsInteriorCorruption", "e.Result.CallID != s.pending.CallID", "(e.Result.CallID != s.pending.CallID && false)"},
+		{"ignore_candidate_approval_digest", "candidate.go", "TestCandidateApplyRequiresReviewedDigestAndVerification", "approvedDigest != state.candidate.Digest", "(approvedDigest != state.candidate.Digest && false)"},
+		{"apply_unverified_candidate", "candidate.go", "TestCandidateApplyRequiresReviewedDigestAndVerification", "state.end == nil || state.end.ExitCode != 0", "(state.end == nil || state.end.ExitCode != 0) && false"},
+		{"allow_candidate_symlink_mode", "candidate_git.go", "TestCandidatePathValidation", "mode == \"100755\"", "mode == \"100755\" || mode == \"120000\""},
+		{"accept_verification_for_other_patch", "journal_replay.go", "TestCandidateJournalBindsPatchAndVerification", "e.Verification.Digest != s.candidate.Digest || (e.Verification.Result", "(e.Verification.Digest != s.candidate.Digest && false) || (e.Verification.Result"},
+		{"allow_verification_to_change_checkout", "candidate.go", "TestCandidateVerificationRejectsChangedFileMode", "checkErr == nil && before != after", "checkErr == nil && before != after && false"},
 	} {
 		if !passed[mutant.test] {
 			out, err := test(mutant.test, "")

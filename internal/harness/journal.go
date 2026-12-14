@@ -103,27 +103,12 @@ func journalParent(path string, workspace *Workspace) (string, error) {
 	if workspace == nil {
 		return parent, nil
 	}
-	var roots []os.FileInfo
-	for _, root := range []string{workspace.repo, workspace.root, workspace.gitDir, workspace.gitCommon} {
-		info, err := os.Stat(root)
-		if err != nil {
-			return "", err
-		}
-		roots = append(roots, info)
+	inside, err := withinAnyDirectory(parent, workspace.repo, workspace.root, workspace.gitDir, workspace.gitCommon)
+	if err != nil {
+		return "", err
 	}
-	for ancestor := parent; ; ancestor = filepath.Dir(ancestor) {
-		info, err := os.Stat(ancestor)
-		if err != nil {
-			return "", err
-		}
-		for _, root := range roots {
-			if os.SameFile(info, root) {
-				return "", errors.New("journal must be outside the fixture checkout, worktree, and Git metadata")
-			}
-		}
-		if ancestor == filepath.Dir(ancestor) {
-			break
-		}
+	if inside {
+		return "", errors.New("journal must be outside the fixture checkout, worktree, and Git metadata")
 	}
 	return parent, nil
 }
@@ -254,29 +239,39 @@ func RecoverJournal(path string) (view Recovery, err error) {
 		return Recovery{}, err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
-	info, err := file.Stat()
+	projection, err := readFileJournal(file)
 	if err != nil {
 		return Recovery{}, err
 	}
-	if info.Size() > maxJournalBytes {
-		return Recovery{}, errors.New("journal exceeds its storage limit")
-	}
-	view, offset, err := readJournal(io.NewSectionReader(file, 0, info.Size()))
-	if err != nil {
-		return Recovery{}, err
-	}
-	if view.RecoveredTail {
-		if err := file.Truncate(offset); err != nil {
+	if projection.view.RecoveredTail {
+		if err := file.Truncate(projection.offset); err != nil {
 			return Recovery{}, err
 		}
 	}
 	if err := file.Sync(); err != nil {
 		return Recovery{}, err
 	}
-	return view, nil
+	return projection.view, nil
 }
 
-func readJournal(reader io.Reader) (Recovery, int64, error) {
+type journalProjection struct {
+	state  journalState
+	view   Recovery
+	offset int64
+}
+
+func readFileJournal(file *os.File) (journalProjection, error) {
+	info, err := file.Stat()
+	if err != nil {
+		return journalProjection{}, err
+	}
+	if info.Size() > maxJournalBytes {
+		return journalProjection{}, errors.New("journal exceeds its storage limit")
+	}
+	return readJournal(io.NewSectionReader(file, 0, info.Size()))
+}
+
+func readJournal(reader io.Reader) (journalProjection, error) {
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 64<<10), maxJournalLine+1)
 	scanner.Split(splitJournalLine)
@@ -295,20 +290,20 @@ func readJournal(reader io.Reader) (Recovery, int64, error) {
 			err = state.accept(event)
 		}
 		if err != nil {
-			return Recovery{}, 0, fmt.Errorf("journal record %d: %w", seq+1, err)
+			return journalProjection{}, fmt.Errorf("journal record %d: %w", seq+1, err)
 		}
 		seq++
 		offset += int64(len(line))
 	}
 	if err := scanner.Err(); err != nil {
-		return Recovery{}, 0, err
+		return journalProjection{}, err
 	}
 	if seq == 0 {
-		return Recovery{}, 0, errors.New("journal has no complete start record")
+		return journalProjection{}, errors.New("journal has no complete start record")
 	}
 	view := state.recovery()
 	view.Events, view.RecoveredTail = seq, torn
-	return view, offset, nil
+	return journalProjection{state: state, view: view, offset: offset}, nil
 }
 
 func splitJournalLine(data []byte, eof bool) (int, []byte, error) {

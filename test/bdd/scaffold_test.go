@@ -68,6 +68,16 @@ func TestFeatures(t *testing.T) {
 				return invokeCommand(cmd)
 			})
 			var repo fixture.Repo
+			var candidateJournal string
+			sc.Step(`^I verify a fixture candidate$`, func() error {
+				repo = fixture.NewRepo(t)
+				candidateJournal = filepath.Join(t.TempDir(), "run.jsonl")
+				return invokeCommand(repo.Command(bin, "run", "--script", "../fixtures/failed-check.json",
+					"--trusted-fixture", repo.Dir, "--check", fixture.CandidateCheck, "--candidate", "--journal", candidateJournal))
+			})
+			sc.Step(`^I inspect the candidate patch$`, func() error {
+				return invokeCommand(repo.Command(bin, "inspect", "--patch", candidateJournal))
+			})
 			sc.Step(`^I run a fixture Bash proposal without a terminal$`, func() error {
 				repo = fixture.NewRepo(t)
 				return invokeCommand(repo.Command(bin, "run", "--script", "../fixtures/proposed-bash.json", "--trusted-fixture", repo.Dir))

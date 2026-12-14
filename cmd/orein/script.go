@@ -30,6 +30,7 @@ type runOptions struct {
 	repository   string
 	verification string
 	journal      string
+	candidate    bool
 }
 
 func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) (code int) {
@@ -106,7 +107,7 @@ func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) 
 		if err == nil {
 			durable, err = harness.CreateJournal(config.JournalPath, harness.JournalStart{
 				Task: config.Task, Check: config.Check, ModelID: config.ModelID, Limits: config.Limits,
-				Fixture: workspace != nil,
+				Fixture: workspace != nil, Candidate: options.candidate,
 			})
 		}
 		if err != nil {
@@ -138,10 +139,21 @@ func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) 
 		failure = err
 		return runExitCode(err)
 	}
+	exit := 2
 	if outcome.LastCheck != nil && outcome.LastCheck.ExitCode != 0 {
-		return 3
+		exit = 3
 	}
-	return 2
+	if options.candidate {
+		exit, err = harness.CompleteCandidate(ctx, workspace, options.verification, config.Limits.CheckTime, exit, journal)
+		if err != nil {
+			if trace.interrupted != nil {
+				return runExitCode(trace.interrupted)
+			}
+			failure = err
+			return runExitCode(err)
+		}
+	}
+	return exit
 }
 
 func runExitCode(err error) int {

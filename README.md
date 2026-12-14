@@ -34,6 +34,22 @@ orein resume demo.jsonl
 
 A hard stop can leave a fixture worktree or child process behind. An uncertain action may have run or partially run. Recovery leaves that worktree and its processes alone for manual inspection.
 
+## Verify and apply a candidate
+
+Add `--candidate` to a trusted fixture run to preserve its final changes in the journal. Orein exports a Git patch of up to 64 KiB from the recorded base, including tracked changes and new regular files allowed by the repository's Git ignore rules. The existing shell approval gate still governs model-proposed edits.
+
+```sh
+orein run --script proposal.json --trusted-fixture /path/to/synthetic-fixture \
+  --check './check.sh' --candidate --journal proposal.jsonl
+orein inspect proposal.jsonl
+orein inspect --patch proposal.jsonl
+orein apply --repo /path/to/synthetic-fixture --digest REVIEWED_DIGEST proposal.jsonl
+```
+
+`inspect` shows the base, destination, patch digest, check command, and verification outcome. `inspect --patch` exports the exact patch for review. A supplied `--check` also runs in a fresh detached checkout with its own Git metadata and the candidate applied. The check must succeed and leave the checkout's tracked and unignored files, HEAD, index, and Git configuration unchanged for the run to exit 0. An exported proposal without a check exits 2, and a verification check that exits nonzero yields 3 when the checkout is unchanged.
+
+`apply` requires the reviewed digest and the original checkout with a clean index and worktree at the recorded HEAD. It validates the patch and runs `git apply --check`. The explicit application leaves changes unstaged for local review. Keep the destination free of other edits during application.
+
 ## OpenAI provider
 
 ```sh

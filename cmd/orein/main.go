@@ -12,7 +12,7 @@ import (
 )
 
 const version = "0.0.0-dev"
-const usage = "Usage: orein [help|version]\n       orein run --script FILE [--trusted-fixture REPO [--check COMMAND]] [--journal FILE]\n       orein run --openai --task TASK --trusted-fixture REPO [--check COMMAND] [--journal FILE]\n       orein resume JOURNAL\nThe scripted run defaults to fake checks.\n"
+const usage = "Usage: orein [help|version]\n       orein run --script FILE [--trusted-fixture REPO [--check COMMAND] [--candidate]] [--journal FILE]\n       orein run --openai --task TASK --trusted-fixture REPO [--check COMMAND] [--candidate] [--journal FILE]\n       orein resume JOURNAL\n       orein inspect [--patch] JOURNAL\n       orein apply --repo REPO --digest DIGEST JOURNAL\nThe scripted run defaults to fake checks.\n"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -30,6 +30,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 2 && args[0] == "resume" {
 		return resume(args[1], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "inspect" {
+		return inspect(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "apply" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return apply(ctx, args[1:], stdout, stderr)
+	}
 	if len(args) > 1 && args[0] == "run" {
 		flags := flag.NewFlagSet("run", flag.ContinueOnError)
 		flags.SetOutput(stderr)
@@ -40,13 +48,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		flags.StringVar(&options.repository, "trusted-fixture", "", "local synthetic Git checkout")
 		flags.StringVar(&options.verification, "check", "", "host-authorized verification command")
 		flags.StringVar(&options.journal, "journal", "", "path to a new durable journal")
+		flags.BoolVar(&options.candidate, "candidate", false, "export the finished fixture changes and verify them in a fresh worktree")
 		if err := flags.Parse(args[1:]); err != nil {
 			return 2
 		}
 		scripted := options.script != "" && !options.openAI && options.task == "" &&
 			(options.verification == "" || options.repository != "")
 		provider := options.openAI && options.script == "" && strings.TrimSpace(options.task) != "" && options.repository != ""
-		if flags.NArg() == 0 && (scripted || provider) {
+		if flags.NArg() == 0 && (scripted || provider) && (!options.candidate || options.repository != "") {
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			// Let writes to a closed trace pipe fail so the run can clean up.
