@@ -12,7 +12,7 @@ import (
 )
 
 const version = "0.0.0-dev"
-const usage = "Usage: orein [help|version]\n       orein run --script FILE [--trusted-fixture REPO [--check COMMAND] [--candidate]] [--journal FILE]\n       orein run --openai --task TASK --trusted-fixture REPO [--check COMMAND] [--candidate] [--journal FILE]\n       orein resume JOURNAL\n       orein inspect [--patch] JOURNAL\n       orein apply --repo REPO --digest DIGEST JOURNAL\n       orein eval [--fixture NAME] [--variant reference|control] [--seed N]\nThe scripted run defaults to fake checks.\n"
+const usage = "Usage: orein [help|version]\n       orein run --script FILE [--trusted-fixture REPO [--check COMMAND] [--candidate]] [--journal FILE]\n       orein run --openai --task TASK --trusted-fixture REPO [--check COMMAND] [--candidate] [--journal FILE]\n       orein resume JOURNAL\n       orein inspect [--patch] JOURNAL\n       orein apply --repo REPO --digest DIGEST JOURNAL\n       orein eval [--fixture NAME] [--variant reference|control|paired] [--seed N]\nThe scripted run defaults to fake checks.\n"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))

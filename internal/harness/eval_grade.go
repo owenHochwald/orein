@@ -141,6 +141,8 @@ func gradeEval(ctx context.Context, suiteRoot, trialRoot string, f evalFixture, 
 			return evalFailure("wrong_observation", "the fixture check did not produce the expected result")
 		}
 		return gradeEvalGo(ctx, suiteRoot, trialRoot, f, files)
+	default:
+		return evalError("grader_config", fmt.Errorf("unknown fixture grader %q", f.grade))
 	}
 	return EvalGrade{Status: "passed", Reason: "oracle_passed", Detail: "the independent fixture oracle accepted the recorded evidence"}
 }
@@ -168,7 +170,7 @@ func gradeEvalGo(ctx context.Context, suiteRoot, trialRoot string, f evalFixture
 	if err != nil {
 		return evalError("grader_execution", err)
 	}
-	if !observed.passed() {
+	if !observed.passed("TestIndependentOracle") {
 		return evalFailure("wrong_result", "independent Go oracle: "+observed.detail)
 	}
 	if f.grade == "retry" {
@@ -183,7 +185,8 @@ func gradeEvalRegression(ctx context.Context, suiteRoot, trialRoot string, f eva
 		return evalFailure("missing_regression", "the retry candidate has no regression test")
 	}
 	// Run the same candidate test against each implementation using fresh
-	// directories. Compilation errors and skipped tests cannot count as red.
+	// directories. Require both named cases to run and produce actual verdicts.
+	const test = "TestRetryRegression"
 	for _, run := range []struct {
 		source, reason string
 		red            bool
@@ -192,30 +195,31 @@ func gradeEvalRegression(ctx context.Context, suiteRoot, trialRoot string, f eva
 		{files["retry.go"], "regression_not_green", false},
 	} {
 		result, err := runEvalGoTest(ctx, suiteRoot, trialRoot,
-			map[string]string{"retry.go": run.source, "retry_test.go": regression}, "TestRetryRegression")
+			map[string]string{"retry.go": run.source, "retry_test.go": regression}, test)
 		if err != nil {
 			return evalError("grader_execution", err)
 		}
+		verdict, exit := "pass", 0
 		if run.red {
-			if result.failed && result.exit == 1 && strings.Contains(result.output, "retry regression for 0:") &&
-				strings.Contains(result.output, "retry regression for 2:") {
-				continue
-			}
-		} else if result.passed() {
+			verdict, exit = "fail", 1
+		}
+		if result.exit == exit && result.tests[test] == verdict &&
+			result.tests[test+"/failures_0"] == verdict && result.tests[test+"/failures_2"] == verdict {
 			continue
 		}
-		return evalFailure(run.reason, result.detail)
+		return evalFailure(run.reason, fmt.Sprintf("expected %s for retry cases 0 and 2 (got %q and %q). %s",
+			verdict, result.tests[test+"/failures_0"], result.tests[test+"/failures_2"], result.detail))
 	}
 	return EvalGrade{Status: "passed", Reason: "oracle_passed", Detail: "retry oracle passed and the added regression was red on base and green on candidate"}
 }
 
 type evalGoResult struct {
-	exit           int
-	pass, failed   bool
-	output, detail string
+	exit   int
+	tests  map[string]string
+	detail string
 }
 
-func (r evalGoResult) passed() bool { return r.pass && r.exit == 0 }
+func (r evalGoResult) passed(test string) bool { return r.tests[test] == "pass" && r.exit == 0 }
 
 func runEvalGoTest(ctx context.Context, suiteRoot, trialRoot string, files map[string]string, test string) (evalGoResult, error) {
 	var result evalGoResult
@@ -249,26 +253,26 @@ func runEvalGoTest(ctx context.Context, suiteRoot, trialRoot string, files map[s
 		return result, errors.New("Go oracle output exceeded capture limit")
 	}
 	result.exit = run.ExitCode
+	result.tests = make(map[string]string)
+	var output strings.Builder
 	for _, line := range strings.Split(run.Output, "\n") {
 		var event struct{ Action, Test, Output string }
-		if json.Unmarshal([]byte(line), &event) != nil || event.Test != test {
+		if json.Unmarshal([]byte(line), &event) != nil || (event.Test != test && !strings.HasPrefix(event.Test, test+"/")) {
 			continue
 		}
 		switch event.Action {
 		case "output":
 			if !strings.HasPrefix(event.Output, "=== ") && !strings.HasPrefix(event.Output, "--- ") {
-				result.output += event.Output
+				output.WriteString(event.Output)
 			}
-		case "pass":
-			result.pass = true
-		case "fail":
-			result.failed = true
+		case "pass", "fail", "skip":
+			result.tests[event.Test] = event.Action
 		}
 	}
 	result.detail = "expected test did not pass or did not run"
-	if result.failed {
-		result.detail = strings.TrimSpace(result.output)
-	} else if result.passed() {
+	if result.tests[test] == "fail" {
+		result.detail = strings.TrimSpace(output.String())
+	} else if result.passed(test) {
 		result.detail = "test passed"
 	}
 	return result, nil

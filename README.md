@@ -52,7 +52,7 @@ orein apply --repo /path/to/synthetic-fixture --digest REVIEWED_DIGEST proposal.
 
 ## Offline evaluation
 
-Run `orein eval` with a local Go toolchain to grade five built-in fixtures, three fresh trials each. The JSON report includes fixture commits, scores and failure reasons, ordered trace evidence, policy and tool counts, available scripted token usage, and elapsed time. Use `--fixture read-only --variant control --seed 6` to see how the grader handles a fake finish without the required evidence. The control exits 3 when a grader rejects it.
+Run `orein eval` with a local Go toolchain to grade five built-in fixtures, three fresh trials each. The JSON report includes fixture commits, scores and failure reasons, ordered trace evidence, policy and tool counts, available scripted token usage, and elapsed time. Use `--fixture read-only --variant paired --seed 6` to compare the reference and false-success control in shuffled order. The report identifies the first trace divergence per pair. The expected control failures yield exit 3.
 
 The eval CLI accepts built-in names only. It uses a fake model, fixed host checks in disposable local fixture checkouts, and independent graders outside those checkouts. See the [experiment protocol](docs/experiments.md).
 

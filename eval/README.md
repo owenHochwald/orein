@@ -4,7 +4,7 @@ The built-in suite lives in `internal/harness/eval_fixtures.go`. Each trial seed
 
 | Fixture | Independent pass condition |
 | --- | --- |
-| `retry-counter` | A Go oracle verifies retry and attempt counts. The candidate regression must run and fail for both specified cases on base, then pass on the candidate. |
+| `retry-counter` | A Go oracle verifies retry and attempt counts. Go must record failures for both named regression subtests on base and passes for both on the candidate. |
 | `multi-file-flags` | A Go oracle exercises the new flag, the old flag's rejection, the unchanged default, invalid input, and the usage text. |
 | `ambiguous-edit` | The recorded check reports two matches, the subsequent edit is denied before dispatch, and fixture files are unchanged. |
 | `large-log` | The bounded capture retains the failure marker, reaches the capture cap with truncation recorded, and preserves the nonzero exit and empty diff. |

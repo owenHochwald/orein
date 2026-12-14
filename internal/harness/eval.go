@@ -25,22 +25,25 @@ type EvalOptions struct {
 }
 
 type EvalReport struct {
-	Version int         `json:"version"`
-	Model   string      `json:"model"`
-	Policy  string      `json:"policy"`
-	Grader  string      `json:"grader"`
-	Variant string      `json:"variant"`
-	Seed    uint64      `json:"seed"`
-	Repeats int         `json:"repeats"`
-	Limits  Limits      `json:"limits"`
-	Passed  int         `json:"passed"`
-	Failed  int         `json:"failed"`
-	Errors  int         `json:"errors"`
-	Trials  []EvalTrial `json:"trials"`
+	Version int                  `json:"version"`
+	Model   string               `json:"model"`
+	Policy  string               `json:"policy"`
+	Grader  string               `json:"grader"`
+	Variant string               `json:"variant"`
+	Seed    uint64               `json:"seed"`
+	Repeats int                  `json:"repeats"`
+	Limits  Limits               `json:"limits"`
+	Passed  int                  `json:"passed"`
+	Failed  int                  `json:"failed"`
+	Errors  int                  `json:"errors"`
+	Trials  []EvalTrial          `json:"trials"`
+	Scores  map[string]EvalScore `json:"scores_by_variant"`
+	Pairs   []EvalPair           `json:"pairs,omitempty"`
 }
 
 type EvalTrial struct {
 	Fixture       string           `json:"fixture"`
+	Variant       string           `json:"variant"`
 	Holdout       bool             `json:"holdout"`
 	Repeat        int              `json:"repeat"`
 	Task          string           `json:"task"`
@@ -91,6 +94,7 @@ func (m *evalModelCounter) Next(ctx context.Context, request Request) (Turn, err
 type evalTrialPlan struct {
 	fixture evalFixture
 	repeat  int
+	variant string
 }
 
 // Eval runs only the built-in local fixtures. Options never select an
@@ -99,6 +103,7 @@ func Eval(ctx context.Context, options EvalOptions) (EvalReport, error) {
 	report := EvalReport{
 		Version: 1, Model: evalModel, Policy: evalPolicy, Grader: evalGrader, Variant: options.Variant,
 		Seed: options.Seed, Repeats: evalRepeats, Limits: DefaultLimits(),
+		Scores: make(map[string]EvalScore),
 	}
 	plan, err := planEval(options)
 	if err != nil {
@@ -112,25 +117,38 @@ func Eval(ctx context.Context, options EvalOptions) (EvalReport, error) {
 
 	for _, item := range plan {
 		if cause := context.Cause(ctx); cause != nil {
+			report.Pairs = pairEvalTrials(report.Trials)
 			return report, cause
 		}
-		trial := runEvalTrial(ctx, root, item, options.Variant, report.Limits)
+		trial := runEvalTrial(ctx, root, item, report.Limits)
 		report.Trials = append(report.Trials, trial)
+		score := report.Scores[trial.Variant]
 		switch trial.Grade.Status {
 		case "passed":
 			report.Passed++
+			score.Passed++
 		case "failed":
 			report.Failed++
+			score.Failed++
 		default:
 			report.Errors++
+			score.Errors++
 		}
+		report.Scores[trial.Variant] = score
 	}
+	report.Pairs = pairEvalTrials(report.Trials)
 	return report, context.Cause(ctx)
 }
 
 func planEval(options EvalOptions) ([]evalTrialPlan, error) {
-	if options.Variant != "reference" && options.Variant != "control" {
-		return nil, fmt.Errorf("%w: variant must be reference or control", ErrEvalOptions)
+	var variants []string
+	switch options.Variant {
+	case "reference", "control":
+		variants = []string{options.Variant}
+	case "paired":
+		variants = []string{"reference", "control"}
+	default:
+		return nil, fmt.Errorf("%w: variant must be reference, control or paired", ErrEvalOptions)
 	}
 	var plan []evalTrialPlan
 	for _, fixture := range evalFixtures() {
@@ -138,7 +156,9 @@ func planEval(options EvalOptions) ([]evalTrialPlan, error) {
 			continue
 		}
 		for repeat := 1; repeat <= evalRepeats; repeat++ {
-			plan = append(plan, evalTrialPlan{fixture: fixture, repeat: repeat})
+			for _, variant := range variants {
+				plan = append(plan, evalTrialPlan{fixture: fixture, repeat: repeat, variant: variant})
+			}
 		}
 	}
 	if len(plan) == 0 {
@@ -149,10 +169,10 @@ func planEval(options EvalOptions) ([]evalTrialPlan, error) {
 	return plan, nil
 }
 
-func runEvalTrial(ctx context.Context, suiteRoot string, item evalTrialPlan, variant string, limits Limits) (trial EvalTrial) {
+func runEvalTrial(ctx context.Context, suiteRoot string, item evalTrialPlan, limits Limits) (trial EvalTrial) {
 	started := time.Now()
 	f := item.fixture
-	trial = EvalTrial{Fixture: f.name, Task: f.task, Repeat: item.repeat, Holdout: f.holdout,
+	trial = EvalTrial{Fixture: f.name, Variant: item.variant, Task: f.task, Repeat: item.repeat, Holdout: f.holdout,
 		CheckDigest: journalDigest([]byte(f.verification())),
 		RunOutcome:  "not_started", PolicyOutcome: "not_requested", Trace: []evalTraceEvent{}, Changes: []EvalChange{}}
 	defer func() { trial.WallTime = time.Since(started) }()
@@ -175,7 +195,7 @@ func runEvalTrial(ctx context.Context, suiteRoot string, item evalTrialPlan, var
 	}()
 	trial.Base = w.base
 
-	events, requests, runErr, evidenceErr := runEvalModel(ctx, root, w, f, variant, limits)
+	events, requests, runErr, evidenceErr := runEvalModel(ctx, root, w, f, item.variant, limits)
 	trial.RunOutcome, _ = evalOutcome(runErr)
 	evidence, err := inspectEvalTrace(events, w, f, limits, runErr)
 	trial.Trace, trial.Metrics, trial.PolicyOutcome = evidence.trace, evidence.metrics, evidence.policy

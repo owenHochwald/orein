@@ -116,18 +116,23 @@ func Retries(attempt func() bool) int {
 
 const retryRegression = `package retry
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+)
 
 func TestRetryRegression(t *testing.T) {
 	for _, failures := range []int{0, 2} {
-		attempts := 0
-		got := Retries(func() bool {
-			attempts++
-			return attempts > failures
+		t.Run("failures_"+strconv.Itoa(failures), func(t *testing.T) {
+			attempts := 0
+			got := Retries(func() bool {
+				attempts++
+				return attempts > failures
+			})
+			if got != failures {
+				t.Errorf("retry regression for %d: got %d", failures, got)
+			}
 		})
-		if got != failures {
-			t.Errorf("retry regression for %d: got %d", failures, got)
-		}
 	}
 }
 `

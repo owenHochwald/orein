@@ -101,6 +101,17 @@ func TestOfflineEvalReproducibilityAndFalseSuccess(t *testing.T) {
 			t.Fatalf("expected paired control with missing evidence and unknown usage: %+v", trial)
 		}
 	}
+	paired := run("paired", 3)
+	if paired.Scores["reference"].Passed != 3 || paired.Scores["control"].Failed != 3 || len(paired.Pairs) != 3 || len(paired.Trials) != 6 {
+		t.Fatalf("unexpected paired score: %+v", paired.Scores)
+	}
+	for _, pair := range paired.Pairs {
+		reference, control := paired.Trials[pair.Reference-1], paired.Trials[pair.Control-1]
+		if reference.Variant != "reference" || control.Variant != "control" || reference.Repeat != control.Repeat ||
+			reference.Repeat != pair.Repeat || reference.Base != control.Base || pair.Divergence == nil || pair.Divergence.Seq != 3 {
+			t.Fatalf("pair does not match the first different ordered event: %+v", pair)
+		}
+	}
 	out, err := repo.Command(bin, "eval", "--fixture", "../local-repo").CombinedOutput()
 	if exitCode(err) != 2 || !bytes.Contains(out, []byte("unknown built-in fixture")) {
 		t.Fatalf("eval should reject caller paths: %v, %s", err, out)

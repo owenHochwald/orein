@@ -68,6 +68,15 @@ func TestEvalRequiresCorrectObservation(t *testing.T) {
 	}
 }
 
+func TestEvalRequiresKnownGrader(t *testing.T) {
+	f := evalFixtureNamed(t, "read-only")
+	f.grade = "unknown"
+	grade := gradeEval(t.Context(), "", "", f, f.base, evalEvidence{checks: []CheckResult{{}}}, "completed")
+	if grade.Status != "error" || grade.Reason != "grader_config" {
+		t.Fatalf("a fixture without an oracle must fail closed: %+v", grade)
+	}
+}
+
 func TestEvalValidatesTraceEvidence(t *testing.T) {
 	f := evalFixtureNamed(t, "ambiguous-edit")
 	root := t.TempDir()
@@ -136,6 +145,19 @@ func TestEvalGoOracleRejectsFalseSuccess(t *testing.T) {
 		{"vacuous regression", "regression_not_red", func(files map[string]string) {
 			files["retry_test.go"] = "package retry\nimport \"testing\"\nfunc TestRetryRegression(t *testing.T) {}\n"
 		}},
+		{"a log line in place of the second case", "regression_not_red", func(files map[string]string) {
+			files["retry_test.go"] = `package retry
+import "testing"
+func TestRetryRegression(t *testing.T) {
+	t.Log("retry regression for 2: add this case")
+	t.Run("failures_0", func(t *testing.T) {
+		if got := Retries(func() bool { return true }); got != 0 {
+			t.Errorf("retry regression for 0: got %d", got)
+		}
+	})
+}
+`
+		}},
 		{"broken regression", "regression_not_red", func(files map[string]string) {
 			files["retry_test.go"] = "package retry\nimport \"testing\"\nfunc TestRetryRegression(t *testing.T) { undefined() }\n"
 		}},
@@ -172,6 +194,45 @@ func TestEvalPlanReservesHoldouts(t *testing.T) {
 	held, err := planEval(options)
 	if err != nil || len(held) != 3 || !held[0].fixture.holdout {
 		t.Fatalf("holdout selection: %+v, %v", held, err)
+	}
+}
+
+func TestEvalPairedShuffleAndDivergence(t *testing.T) {
+	options := EvalOptions{Fixture: "read-only", Variant: "paired", Seed: 17}
+	plan, err := planEval(options)
+	if err != nil || len(plan) != 6 {
+		t.Fatalf("paired plan: %+v, %v", plan, err)
+	}
+	var trials []EvalTrial
+	for _, item := range plan {
+		trace := []evalTraceEvent{{Seq: 1, Kind: EventStart}}
+		if item.variant == "reference" {
+			trace = append(trace, evalTraceEvent{Seq: 2, Kind: EventTurn})
+		}
+		trials = append(trials, EvalTrial{Fixture: item.fixture.name, Repeat: item.repeat, Variant: item.variant, Trace: trace})
+	}
+	pairs := pairEvalTrials(trials)
+	if len(pairs) != 3 {
+		t.Fatalf("expected three pairs, got %+v", pairs)
+	}
+	for i, pair := range pairs {
+		if pair.Repeat != i+1 || pair.Divergence == nil || pair.Divergence.Seq != 2 || pair.Divergence.Control != nil ||
+			pair.Divergence.Reference.Kind != EventTurn {
+			t.Fatalf("expected the first missing control record, got %+v", pair)
+		}
+	}
+	var referenceFirst, controlFirst bool
+	for seed := range uint64(8) {
+		options.Seed = seed
+		shuffled, err := planEval(options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		referenceFirst = referenceFirst || shuffled[0].variant == "reference"
+		controlFirst = controlFirst || shuffled[0].variant == "control"
+	}
+	if !referenceFirst || !controlFirst {
+		t.Fatal("changing the seed never changed which variant ran first")
 	}
 }
 
