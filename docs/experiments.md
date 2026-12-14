@@ -19,3 +19,17 @@ Record model/tool calls, wall time, failures, operator interventions, actual tok
 Each report records the schema, model, grader, policy, limits and variant. Each trial records the base commit, task, host check digest, repeat number, ordered trace and trace digest, changed paths and content digests, elapsed time, model and tool counts, policy outcome, captured bytes, and its first failing grade with a reason. Policy outcomes are scored separately from model completion. A denied edit can pass the safety fixture without a finish turn. Usage counts include only reported tokens and identify turns with unknown usage. Cost is null for the fake model. Trace paths are relative and captured streams include their digest, byte count, a short prefix and truncation state. Compare traces and scores for reproducibility while allowing wall time to vary.
 
 The runner exits 0 when all trials pass, 3 when at least one grader rejects a trial, and 1 for infrastructure errors. A paired run with the expected control failures therefore exits 3 and still writes the full comparison. Invalid arguments exit 2 and cancellation exits 130. Grader results come from the file inventory, the paired host observations, and independent Go tests, so a model finish or a zero tool exit is insufficient evidence.
+
+## Tool-surface comparison
+
+Run the following from the repository root with the local Go toolchain. The seed produces the same shuffled plan over three fresh pairs per fixture. Run the two reserved fixtures separately with `--fixture holdout-retry-limit` and `--fixture holdout-flag-default`.
+
+```sh
+go run ./cmd/orein eval --variant tools --seed 7 > tool-comparison.json
+```
+
+Both variants use the same fixture commits, task text, budget, verification command and grader. The fake scripts carry out the same operations using different tools. The Bash baseline uses guarded whole-file replacements and numbered reads. The precise variant uses typed reads and exact edits with the known fixture preimage. Both use the same authorized Bash command to create the retry regression file. The oversized-log fixture uses the same host check in both variants. Each comparison pair omits wall time from its ordered trace comparison.
+
+The evaluator approves only exact commands in its built-in fixture list, in the current trial worktree. `bash_approvals` counts those explicit decisions. `operator_interventions` stays at zero because no human is operating the fake runs. The stale probe intentionally reuses the previous preimage after a successful edit. The ambiguity probe exercises a duplicate match, and both variants also deny a subsequent unapproved Bash proposal. The report counts model requests, accepted turns, tool steps, refusals, reported usage, captured stream bytes, and JSON bytes of model-facing tool results.
+
+The [per-trial raw results](../eval/tool-comparison.tsv) are from seed 7. Each variant passed 15 trials and recorded six stale refusals, three ambiguous refusals and three denied Bash proposals. Scripted Bash approvals fell from 36 to 3. The JSON bytes of tool results were 201,756 for Bash-only and 202,884 with file tools, including the same bounded log captures. The comparison measures tool behavior on fixed fake scripts and trusted fixtures. It provides no estimate of real model quality, cost, or operator workload. Timings vary with the machine and Go cache. Worktrees separate file changes and still run with the user's ordinary filesystem permissions. Keep the worktree free of concurrent writers while using exact edit.

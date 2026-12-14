@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -16,6 +18,7 @@ type evalTraceEvent struct {
 	Error  string           `json:"error,omitempty"`
 	Stdout *evalTraceStream `json:"stdout,omitempty"`
 	Stderr *evalTraceStream `json:"stderr,omitempty"`
+	File   *FileResult      `json:"file,omitempty"`
 }
 
 type evalTraceStream struct {
@@ -26,15 +29,22 @@ type evalTraceStream struct {
 }
 
 type evalEvidence struct {
-	trace   []evalTraceEvent
-	metrics EvalMetrics
-	policy  string
-	checks  []CheckResult
+	trace          []evalTraceEvent
+	metrics        EvalMetrics
+	policy         string
+	checks         []CheckResult
+	toolComparison bool
+	toolResults    []evalToolObservation
 }
 
-func inspectEvalTrace(events []Event, w *Workspace, f evalFixture, limits Limits, runErr error) (evalEvidence, error) {
-	evidence := evalEvidence{trace: []evalTraceEvent{}, policy: "not_requested"}
+func inspectEvalTrace(events []Event, w *Workspace, f evalFixture, variant string, limits Limits, runErr error) (evalEvidence, error) {
+	evidence := evalEvidence{trace: []evalTraceEvent{}, policy: "not_requested", toolComparison: isToolComparison(variant)}
+	var allow Approver
+	if evidence.toolComparison {
+		allow = evalToolApprover(f, w.dir)
+	}
 	var state journalState
+	var tool ToolName
 	tokens := limits.TotalTokens
 	for i, event := range events {
 		switch event.Kind {
@@ -48,14 +58,14 @@ func inspectEvalTrace(events []Event, w *Workspace, f evalFixture, limits Limits
 		row := evalTraceEvent{Seq: i + 1, Kind: event.Kind, Turn: event.Turn, Call: event.Call}
 		switch event.Kind {
 		case EventStart:
-			if !event.Start.Fixture || event.Start.Candidate {
+			if !event.Start.Fixture || event.Start.Candidate || event.Start.FileTools != (variant == evalPreciseTools) {
 				return evidence, errors.New("expected a fixture-only evaluation start")
 			}
 		case EventSession:
 			session := event.Session
 			if session.ModelID != evalModel || session.Task != f.task || session.Check != evalCheck ||
 				session.Limits != limits || session.Base != w.base || session.Directory != w.dir ||
-				session.Repository != w.repo || session.Verification != f.verification() {
+				session.Repository != w.repo || session.Verification != evalVerification(f, variant) {
 				return evidence, errors.New("trace does not describe the prepared fixture")
 			}
 		case EventTurn:
@@ -81,23 +91,51 @@ func inspectEvalTrace(events []Event, w *Workspace, f evalFixture, limits Limits
 			}
 		case EventIntent:
 			evidence.metrics.DispatchedCalls++
-			row.Action = &Action{Command: event.Action.Command, Directory: "."}
-			if event.Call.Name == ToolBash {
+			row.Action = &Action{Command: event.Action.Command, Directory: ".", File: event.Action.File}
+			tool = event.Call.Name
+			switch tool {
+			case ToolBash:
+				if allow == nil || allow(context.Background(), *event.Action) != nil {
+					return evidence, errors.New("trace records an unapproved Bash action")
+				}
 				evidence.metrics.BashApprovals++
-			} else {
+				evidence.policy = "host_authorized"
+			case ToolCheck:
 				evidence.metrics.HostChecks++
+				evidence.policy = "host_authorized"
+			case ToolRead:
+				evidence.metrics.Reads++
+				evidence.policy = "host_authorized"
+			case ToolEdit:
+				evidence.metrics.Edits++
 				evidence.policy = "host_authorized"
 			}
 		case EventResult:
 			evidence.metrics.Results++
 			r := event.Result
 			row.CallID, row.Error = r.CallID, r.Error
+			encoded, _ := json.Marshal(r)
+			evidence.metrics.ToolResultBytes += len(encoded)
+			if tool != ToolCheck {
+				evidence.toolResults = append(evidence.toolResults, evalToolObservation{id: r.CallID, tool: tool, result: *r})
+			}
+			stream := r.Bash
 			if r.Check != nil {
 				evidence.checks = append(evidence.checks, *r.Check)
-				row.Exit = &r.Check.ExitCode
-				row.Stdout = evalStream(r.Check.Output, r.Check.OutputTruncated)
-				row.Stderr = evalStream(r.Check.Stderr, r.Check.StderrTruncated)
-				evidence.metrics.OutputBytes += len(r.Check.Output) + len(r.Check.Stderr)
+				stream = r.Check
+			}
+			if stream != nil {
+				row.Exit = &stream.ExitCode
+				row.Stdout = evalStream(stream.Output, stream.OutputTruncated)
+				row.Stderr = evalStream(stream.Stderr, stream.StderrTruncated)
+				evidence.metrics.OutputBytes += len(stream.Output) + len(stream.Stderr)
+			}
+			row.File = r.File
+			if (r.File != nil && r.File.Refusal == "stale") || (r.Bash != nil && r.Bash.ExitCode == evalBashStale) {
+				evidence.metrics.StaleAttempts++
+			}
+			if (r.File != nil && r.File.Refusal == "ambiguous") || (r.Bash != nil && r.Bash.ExitCode == evalBashAmbiguous) {
+				evidence.metrics.AmbiguousAttempts++
 			}
 		case EventEnd:
 			row.Exit = &event.End.ExitCode
@@ -108,9 +146,6 @@ func inspectEvalTrace(events []Event, w *Workspace, f evalFixture, limits Limits
 	outcome, exit := evalOutcome(runErr)
 	if state.session == nil || state.end == nil || state.pending != nil {
 		return evidence, errors.New("missing session, terminal record, or paired tool result")
-	}
-	if evidence.metrics.BashApprovals != 0 {
-		return evidence, errors.New("trace records a model Bash approval under the fixture-only policy")
 	}
 	complete := state.turn != nil && len(state.turn.Calls) == 0
 	if outcome == "completed" && state.checkExit != 0 {

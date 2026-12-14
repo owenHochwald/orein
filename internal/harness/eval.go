@@ -70,6 +70,11 @@ type EvalMetrics struct {
 	PolicyDenials         int      `json:"policy_denials"`
 	OperatorInterventions int      `json:"operator_interventions"`
 	OutputBytes           int      `json:"captured_output_bytes"`
+	ToolResultBytes       int      `json:"tool_result_json_bytes"`
+	Reads                 int      `json:"file_reads"`
+	Edits                 int      `json:"file_edits"`
+	StaleAttempts         int      `json:"stale_attempts"`
+	AmbiguousAttempts     int      `json:"ambiguous_attempts"`
 	ReportedUsage         *Usage   `json:"reported_usage"`
 	UsageUnknownTurns     int      `json:"unknown_usage_turns"`
 	EstimatedCost         *float64 `json:"estimated_cost"`
@@ -109,6 +114,9 @@ func Eval(ctx context.Context, options EvalOptions) (EvalReport, error) {
 	if err != nil {
 		return report, err
 	}
+	if options.Variant == "tools" {
+		report.Policy = evalToolPolicy
+	}
 	root, err := os.MkdirTemp("", "orein-eval-")
 	if err != nil {
 		return report, err
@@ -147,8 +155,10 @@ func planEval(options EvalOptions) ([]evalTrialPlan, error) {
 		variants = []string{options.Variant}
 	case "paired":
 		variants = []string{"reference", "control"}
+	case "tools":
+		variants = []string{evalBashOnly, evalPreciseTools}
 	default:
-		return nil, fmt.Errorf("%w: variant must be reference, control or paired", ErrEvalOptions)
+		return nil, fmt.Errorf("%w: variant must be reference, control, paired or tools", ErrEvalOptions)
 	}
 	var plan []evalTrialPlan
 	for _, fixture := range evalFixtures() {
@@ -173,7 +183,7 @@ func runEvalTrial(ctx context.Context, suiteRoot string, item evalTrialPlan, lim
 	started := time.Now()
 	f := item.fixture
 	trial = EvalTrial{Fixture: f.name, Variant: item.variant, Task: f.task, Repeat: item.repeat, Holdout: f.holdout,
-		CheckDigest: journalDigest([]byte(f.verification())),
+		CheckDigest: journalDigest([]byte(evalVerification(f, item.variant))),
 		RunOutcome:  "not_started", PolicyOutcome: "not_requested", Trace: []evalTraceEvent{}, Changes: []EvalChange{}}
 	defer func() { trial.WallTime = time.Since(started) }()
 
@@ -197,7 +207,7 @@ func runEvalTrial(ctx context.Context, suiteRoot string, item evalTrialPlan, lim
 
 	events, requests, runErr, evidenceErr := runEvalModel(ctx, root, w, f, item.variant, limits)
 	trial.RunOutcome, _ = evalOutcome(runErr)
-	evidence, err := inspectEvalTrace(events, w, f, limits, runErr)
+	evidence, err := inspectEvalTrace(events, w, f, item.variant, limits, runErr)
 	trial.Trace, trial.Metrics, trial.PolicyOutcome = evidence.trace, evidence.metrics, evidence.policy
 	trial.Metrics.ModelRequests = requests
 	trial.TraceDigest = digestEvalTrace(trial.Trace)
@@ -224,6 +234,12 @@ func runEvalTrial(ctx context.Context, suiteRoot string, item evalTrialPlan, lim
 	if err != nil {
 		trial.Grade = evalFailure("invalid_files", err.Error())
 		return trial
+	}
+	if evidence.toolComparison {
+		if err := gradeToolEvidence(f, item.variant, evidence); err != nil {
+			trial.Grade = evalFailure("wrong_tool_evidence", err.Error())
+			return trial
+		}
 	}
 	trial.Grade = gradeEval(ctx, suiteRoot, root, f, files, evidence, trial.RunOutcome)
 	return trial
@@ -259,7 +275,7 @@ func openEvalWorkspace(ctx context.Context, root string, f evalFixture) (*Worksp
 
 func runEvalModel(ctx context.Context, root string, w *Workspace, f evalFixture, variant string, limits Limits) (events []Event, requests int, runErr, recordErr error) {
 	path := filepath.Join(root, "trace.jsonl")
-	start := JournalStart{Task: f.task, Check: evalCheck, ModelID: evalModel, Limits: limits, Fixture: true}
+	start := JournalStart{Task: f.task, Check: evalCheck, ModelID: evalModel, Limits: limits, Fixture: true, FileTools: variant == evalPreciseTools}
 	journal, err := CreateJournal(path, start)
 	if err != nil {
 		return nil, 0, nil, err
@@ -274,9 +290,15 @@ func runEvalModel(ctx context.Context, root string, w *Workspace, f evalFixture,
 		events = append(events, event)
 		return nil
 	}
-	model := &evalModelCounter{model: ScriptedModel(f.script(variant))}
+	turns := f.script(variant)
+	fixture := &FixtureExecution{Workspace: w, Verification: evalVerification(f, variant), FileTools: start.FileTools}
+	if isToolComparison(variant) {
+		turns = toolEvalScript(f, variant)
+		fixture.Approve = evalToolApprover(f, w.dir)
+	}
+	model := &evalModelCounter{model: ScriptedModel(turns)}
 	config := Config{Task: f.task, Check: evalCheck, ModelID: evalModel, Limits: limits, JournalPath: path,
-		Fixture: &FixtureExecution{Workspace: w, Verification: f.verification()}}
+		Fixture: fixture}
 	outcome, runErr := Run(ctx, config, model, nil, record)
 	if recordErr == nil {
 		_, code := evalOutcome(runErr)

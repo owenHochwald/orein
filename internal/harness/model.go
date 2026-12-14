@@ -12,11 +12,12 @@ type Model interface {
 }
 
 type Request struct {
-	Task            string
-	Check           string
-	BashAvailable   bool
-	MaxOutputTokens uint
-	History         []Exchange
+	Task               string
+	Check              string
+	BashAvailable      bool
+	FileToolsAvailable bool
+	MaxOutputTokens    uint
+	History            []Exchange
 }
 
 type Exchange struct {
@@ -41,6 +42,8 @@ type ToolName string
 const (
 	ToolCheck ToolName = "check"
 	ToolBash  ToolName = "bash"
+	ToolRead  ToolName = "read"
+	ToolEdit  ToolName = "edit"
 )
 
 type Call struct {
@@ -67,6 +70,7 @@ type Result struct {
 	CallID string         `json:"call_id"`
 	Check  *CheckResult   `json:"check,omitempty"`
 	Bash   *CommandResult `json:"bash,omitempty"`
+	File   *FileResult    `json:"file,omitempty"`
 	Error  string         `json:"error,omitempty"`
 }
 
@@ -133,6 +137,10 @@ func cloneHistory(history []Exchange) []Exchange {
 			if bash := copy[i].Results[j].Bash; bash != nil {
 				result := *bash
 				copy[i].Results[j].Bash = &result
+			}
+			if file := copy[i].Results[j].File; file != nil {
+				result := *file
+				copy[i].Results[j].File = &result
 			}
 		}
 	}

@@ -69,6 +69,9 @@ func run() error {
 		{"allow_unpermitted_eval_change", "eval_grade.go", "TestEvalRejectsUnpermittedFiles", "fixture.edits[path]; !editable", "fixture.edits[path]; !editable && false"},
 		{"trust_eval_exit_instead_of_observation", "eval_grade.go", "TestEvalRequiresCorrectObservation", "!matchesEvalCheck(check, 0, f.base[\"workers.txt\"], \"\")", "!matchesEvalCheck(check, 0, f.base[\"workers.txt\"], \"\") && false"},
 		{"allow_eval_without_oracle", "eval_grade.go", "TestEvalRequiresKnownGrader", "return evalError(\"grader_config\", fmt.Errorf(\"unknown fixture grader %q\", f.grade))", "return EvalGrade{Status: \"passed\"}"},
+		{"allow_overlapping_exact_edit", "file_tools.go", "TestExactEditRefusesStaleAndOverlappingPreimages", "bytes.Contains(data[i+1:], old)", "bytes.Contains(data[i+1:], old) && false"},
+		{"follow_rooted_file_parent_symlink", "file_tools.go", "TestRootedFileToolsRefuseRedirectedPaths", "if !checkFileAncestors(root, name)", "if !checkFileAncestors(root, name) && false"},
+		{"edit_without_durable_intent", "run.go", "TestFileEditRequiresDurableIntentAndOptIn", "appendEvent(journal, Event{Kind: EventIntent, Call: &call, Action: &action}); err != nil", "appendEvent(journal, Event{Kind: EventIntent, Call: &call, Action: &action}); err != nil && false"},
 	} {
 		if !passed[mutant.test] {
 			out, err := test(mutant.test, "")

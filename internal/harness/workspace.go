@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -23,6 +24,8 @@ type Workspace struct {
 	gitCommon string
 	ignoreGit string
 	linked    bool
+	identity  os.FileInfo
+	fileMu    sync.Mutex
 }
 
 // OpenWorkspace checks out the recorded HEAD of a trusted local fixture.
@@ -40,6 +43,10 @@ func OpenWorkspace(ctx context.Context, repository string) (*Workspace, error) {
 	w.linked = true
 	if _, err := w.git(ctx, "worktree", "add", "--detach", "--", w.dir, w.base); err != nil {
 		return nil, errors.Join(err, w.Close())
+	}
+	w.identity, err = os.Lstat(w.dir)
+	if err != nil || !w.identity.IsDir() {
+		return nil, errors.Join(errors.New("cannot identify the fixture worktree"), err, w.Close())
 	}
 	return w, nil
 }

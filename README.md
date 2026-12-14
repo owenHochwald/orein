@@ -50,11 +50,15 @@ orein apply --repo /path/to/synthetic-fixture --digest REVIEWED_DIGEST proposal.
 
 `apply` requires the reviewed digest and the original checkout with a clean index and worktree at the recorded HEAD. It validates the patch and runs `git apply --check`. The explicit application leaves changes unstaged for local review. Keep the destination free of other edits during application.
 
+For scripted candidate runs on trusted fixtures, add `--file-tools` to opt into `read` and `edit`. `read` takes `path`, a one-based `start`, and `lines`. It returns numbered lines with the SHA-256 of the full file. `edit` takes `path`, that `sha256`, `old`, and `new`. It replaces exactly one match in an existing file, and reports refusals such as `stale` or `ambiguous` as tool results. Both use rooted UTF-8 text files. The shell still uses foreground approval, and candidate inspection and explicit apply work as before.
+
 ## Offline evaluation
 
 Run `orein eval` with a local Go toolchain to grade five built-in fixtures, three fresh trials each. The JSON report includes fixture commits, scores and failure reasons, ordered trace evidence, policy and tool counts, available scripted token usage, and elapsed time. Use `--fixture read-only --variant paired --seed 6` to compare the reference and false-success control in shuffled order. The report identifies the first trace divergence per pair. The expected control failures yield exit 3.
 
 The eval CLI accepts built-in names only. It uses a fake model, fixed host checks in disposable local fixture checkouts, and independent graders outside those checkouts. See the [experiment protocol](docs/experiments.md).
+
+Run `orein eval --variant tools --seed 7` to compare the permission-gated Bash baseline and Bash with rooted file tools. The seeded fake scripts exercise the same fixture tasks and graders. The report includes raw counts, refusal evidence, and paired trace comparisons.
 
 ## OpenAI provider
 

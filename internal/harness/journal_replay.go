@@ -13,6 +13,7 @@ type JournalStart struct {
 	Limits    Limits `json:"limits"`
 	Fixture   bool   `json:"fixture"`
 	Candidate bool   `json:"candidate,omitempty"`
+	FileTools bool   `json:"file_tools,omitempty"`
 }
 
 type JournalEnd struct {
@@ -56,7 +57,7 @@ func (s *journalState) accept(e Event) error {
 	}
 	switch e.Kind {
 	case EventStart:
-		if s.start != nil || e.Start == nil || e.Start.Task == "" {
+		if s.start != nil || e.Start == nil || e.Start.Task == "" || (e.Start.FileTools && !e.Start.Fixture) {
 			return errors.New("invalid journal start")
 		}
 		s.start = e.Start
@@ -65,7 +66,7 @@ func (s *journalState) accept(e Event) error {
 		if e.Session == nil || !s.start.Fixture || s.session != nil || s.turn != nil ||
 			e.Session.Base == "" || e.Session.Directory == "" || e.Session.Repository == "" ||
 			e.Session.Task != s.start.Task || e.Session.Check != s.start.Check ||
-			e.Session.ModelID != s.start.ModelID || e.Session.Limits != s.start.Limits {
+			e.Session.ModelID != s.start.ModelID || e.Session.Limits != s.start.Limits || e.Session.FileTools != s.start.FileTools {
 			return errors.New("invalid fixture session")
 		}
 		s.session = e.Session
@@ -74,7 +75,7 @@ func (s *journalState) accept(e Event) error {
 			(s.turn != nil && (len(s.turn.Calls) == 0 || s.nextCall != len(s.turn.Calls))) {
 			return errors.New("unexpected model turn")
 		}
-		if _, err := validateCalls(e.Turn.Calls, s.start.Check, s.start.Fixture, s.ids); err != nil {
+		if _, err := validateCalls(e.Turn.Calls, s.start.Check, s.start.Fixture, s.start.FileTools, s.ids); err != nil {
 			return err
 		}
 		s.turn, s.nextCall = e.Turn, 0
@@ -107,7 +108,7 @@ func (s *journalState) accept(e Event) error {
 	case EventVerifyIntent:
 		if s.candidate == nil || s.pending != nil || s.verification != nil || e.Verification == nil ||
 			e.Verification.Digest != s.candidate.Digest || e.Verification.Result != nil || e.Verification.Error != "" ||
-			e.Action == nil || strings.TrimSpace(s.session.Verification) == "" ||
+			e.Action == nil || e.Action.File != nil || strings.TrimSpace(s.session.Verification) == "" ||
 			e.Action.Command != s.session.Verification || e.Action.Directory == "" ||
 			e.Action.Directory == s.session.Directory || e.Action.Directory == s.session.Repository {
 			return errors.New("invalid candidate verification intent")
@@ -145,8 +146,14 @@ func (s *journalState) matchesAction(call Call, action *Action) bool {
 	if !s.start.Fixture {
 		return action == nil
 	}
-	if action == nil || s.session == nil || action.Directory != s.session.Directory ||
-		strings.TrimSpace(action.Command) == "" || strings.ContainsRune(action.Command, 0) {
+	if action == nil || s.session == nil || action.Directory != s.session.Directory {
+		return false
+	}
+	if isFileTool(call.Name) {
+		file, valid := parseFileAction(call.Name, call.Args)
+		return s.session.FileTools && valid && action.Command == "" && action.File != nil && *action.File == file
+	}
+	if action.File != nil || strings.TrimSpace(action.Command) == "" || strings.ContainsRune(action.Command, 0) {
 		return false
 	}
 	if call.Name == ToolCheck {
@@ -158,7 +165,13 @@ func (s *journalState) matchesAction(call Call, action *Action) bool {
 
 func matchesResult(tool ToolName, result *Result) bool {
 	if result.Error != "" {
-		return result.Check == nil && result.Bash == nil
+		return result.Check == nil && result.Bash == nil && result.File == nil
+	}
+	if isFileTool(tool) {
+		return result.Check == nil && result.Bash == nil && result.File != nil && validFileResult(tool, *result.File)
+	}
+	if result.File != nil {
+		return false
 	}
 	if tool == ToolCheck {
 		return result.Check != nil && result.Bash == nil

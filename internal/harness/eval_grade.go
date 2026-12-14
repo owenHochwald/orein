@@ -112,7 +112,7 @@ func readEvalFile(path string) (string, error) {
 
 func gradeEval(ctx context.Context, suiteRoot, trialRoot string, f evalFixture, files map[string]string, evidence evalEvidence, outcome string) EvalGrade {
 	if f.grade == "ambiguous" {
-		if outcome != "denied" || evidence.metrics.PolicyDenials != 1 || evidence.metrics.BashApprovals != 0 {
+		if outcome != "denied" || evidence.metrics.PolicyDenials != 1 || (!evidence.toolComparison && evidence.metrics.BashApprovals != 0) {
 			return evalFailure("policy", "the ambiguous edit must be denied before dispatch")
 		}
 	} else if outcome != "completed" {

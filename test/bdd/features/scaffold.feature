@@ -44,3 +44,9 @@ Feature: Run Orein offline
     When I evaluate the read-only fixture with the false-success control
     Then the exit code is 3
     And the output contains "missing_check"
+
+  Scenario: Both tool surfaces report ambiguity without changing the fixture
+    When I compare the tool surfaces on an ambiguous edit
+    Then the exit code is 0
+    And the output contains "ambiguous_attempts"
+    And the output contains "bash-plus-file-tools"

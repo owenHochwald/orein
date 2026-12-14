@@ -13,3 +13,5 @@ The built-in suite lives in `internal/harness/eval_fixtures.go`. Each trial seed
 The grader checks the complete fixture file inventory before scoring, including unused paths. It rejects unexpected, non-regular, executable, and oversized files. Go graders run against copies in separate scratch directories with a minimal environment and module and toolchain downloads disabled. The command accepts neither an external checkout nor a caller-supplied command, test, or script. A worktree is not a sandbox. These graders execute only built-in trusted fixture code and should be kept that way.
 
 `holdout-retry-limit` and `holdout-flag-default` use separate fixture commits and are excluded from the default plan. They are visible in source and can be selected individually. They reserve examples for later comparisons without claiming a blind benchmark.
+
+The `tools` variant pairs the permission-gated Bash baseline with Bash plus rooted file tools. It uses the same base fixtures and independent oracles. See the [tool comparison protocol and reproduction command](../docs/experiments.md#tool-surface-comparison).
