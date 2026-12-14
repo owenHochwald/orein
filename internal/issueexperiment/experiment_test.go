@@ -155,6 +155,7 @@ func TestMCPRefusesFailureEvidenceCarryingIssueData(t *testing.T) {
 		{"extra content field", `{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"not_found","issue":{"id":17}}],"isError":true}}`},
 		{"duplicate content field", `{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"ungraded","text":"not_found"}],"isError":true}}`},
 		{"extra protocol error field", `{"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"Unknown tool","data":"denied","issue":{"id":17}}}`},
+		{"issue data in denial message", `{"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"Unknown tool. Synthetic issue: Retry counter counts successful attempts","data":"denied"}}`},
 		{"duplicate protocol error field", `{"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"Unknown tool","data":{"id":17},"data":"denied"}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

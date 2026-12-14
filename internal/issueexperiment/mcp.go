@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	protocolVersion = "2025-11-25"
-	maxFrameBytes   = 8 << 10
-	maxFrames       = 64
+	protocolVersion    = "2025-11-25"
+	maxFrameBytes      = 8 << 10
+	maxFrames          = 64
+	unknownToolMessage = "Unknown tool"
 )
 
 type toolDescription struct {
@@ -193,7 +194,7 @@ func (s *mcpSession) handle(ctx context.Context, frame []byte) *rpcReply {
 			return fail(-32602, "Invalid tool call", "")
 		}
 		if name != getToolName {
-			return fail(-32602, "Unknown tool", deniedIssue)
+			return fail(-32602, unknownToolMessage, deniedIssue)
 		}
 		args, valid := decodeLookupArgs(named["arguments"])
 		if !valid {

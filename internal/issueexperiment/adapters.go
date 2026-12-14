@@ -248,7 +248,7 @@ func finishMCP(client *rpcClient, input io.Closer, req request) (adapterRun, err
 
 func mcpObservation(reply rpcReply) (adapterRun, error) {
 	if reply.Error != nil {
-		if reply.Error.Code == -32602 && reply.Error.Data == deniedIssue {
+		if reply.Error.Code == -32602 && reply.Error.Data == deniedIssue && reply.Error.Message == unknownToolMessage {
 			return adapterRun{
 				observed: observation{outcome: deniedIssue}, signal: "rpc:-32602",
 				context: transcript{Result: reply.rawError},
