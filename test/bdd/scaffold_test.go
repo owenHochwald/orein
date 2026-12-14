@@ -14,9 +14,14 @@ import (
 )
 
 func TestFeatures(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "orein")
+	root := t.TempDir()
+	bin := filepath.Join(root, "orein")
 	if out, err := exec.Command("go", "build", "-o", bin, "../../cmd/orein").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
+	}
+	issueBin := filepath.Join(root, "issue-experiment")
+	if out, err := exec.Command("go", "build", "-o", issueBin, "../../cmd/issue-experiment").CombinedOutput(); err != nil {
+		t.Fatalf("build issue experiment: %v\n%s", err, out)
 	}
 	suite := godog.TestSuite{
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
@@ -59,6 +64,9 @@ func TestFeatures(t *testing.T) {
 				return invokeCommand(fixtureRepo.Command(bin, "run", "--script", "../fixtures/failed-check.json",
 					"--trusted-fixture", fixtureRepo.Dir, "--parent-journal", filepath.Join(root, "parent.jsonl"),
 					"--journal", filepath.Join(root, "child.jsonl")))
+			})
+			sc.Step(`^I compare mock issue write denials$`, func() error {
+				return invokeCommand(exec.Command(issueBin, "compare", "--fixture", "write-denied", "--seed", "10"))
 			})
 			sc.Step(`^I resume a completed scripted run with a torn journal tail$`, func() error {
 				path := filepath.Join(t.TempDir(), "run.jsonl")

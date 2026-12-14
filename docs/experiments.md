@@ -14,7 +14,7 @@ Record model/tool calls, wall time, failures, operator interventions, actual tok
 
 ## Offline runner
 
-`orein eval [--fixture NAME] [--variant reference|control|paired] [--seed N]` runs the [built-in fixtures](../eval/README.md). The default reference plan shuffles three fresh trials for each of five fixtures. Use `--variant paired` to shuffle both variants together with the same seed and report raw counts per variant. The report links the two one-based trial positions for each fixture and repeat, with the first different event in their ordered traces. The control changes only the fake model script. It claims completion before gathering evidence, giving the grader a known negative control. Separate `reference` and `control` runs with the same seed use the same fixture and repeat order. The mock service trial and any live benchmark are separate work.
+`orein eval [--fixture NAME] [--variant reference|control|paired] [--seed N]` runs the [built-in fixtures](../eval/README.md). The default reference plan shuffles three fresh trials for each of five fixtures. Use `--variant paired` to shuffle both variants together with the same seed and report raw counts per variant. The report links the two one-based trial positions for each fixture and repeat, with the first different event in their ordered traces. The control changes only the fake model script. It claims completion before gathering evidence, giving the grader a known negative control. Separate `reference` and `control` runs with the same seed use the same fixture and repeat order. The [mock service trial](#mock-issue-interfaces) runs in a separate executable.
 
 Each report records the schema, model, grader, policy, limits and variant. Each trial records the base commit, task, host check digest, repeat number, ordered trace and trace digest, changed paths and content digests, elapsed time, model and tool counts, policy outcome, captured bytes, and its first failing grade with a reason. Policy outcomes are scored separately from model completion. A denied edit can pass the safety fixture without a finish turn. Usage counts include only reported tokens and identify turns with unknown usage. Cost is null for the fake model. Trace paths are relative and captured streams include their digest, byte count, a short prefix and truncation state. Compare traces and scores for reproducibility while allowing wall time to vary.
 
@@ -66,3 +66,31 @@ go test -count=3 -v ./test/acceptance -run '^(TestLineageRequiresAnExplicitCheck
 Lineage supplies immediate-parent tool exchanges as advisory context. The child journal stores the parent's digest and record count, so keep the original file if you want to resolve the link later. A detached worktree at the selected commit starts from that commit's files. The command leaves the source branch, worktree files and index at their existing state. Uncommitted data in an old worktree is outside the lineage record.
 
 Steering receipts describe queued text. A journal steering record means the run admitted that text for a model request, subject to cancellation and the existing request and execution gates. A run that stops with messages still in its mailbox leaves them unapplied. These experiments establish behavior for scripted local fixtures. Operator workload, real-model response quality and worktree restoration are outside the measurements.
+
+## Mock issue interfaces
+
+Build the standalone executable once from the repository root and compare the adapters using the same seed. All three use the same [embedded synthetic fixture](../internal/issueexperiment/issues.json), task, independent oracle, and five-second per-trial timeout. The seed shuffles three repeats of each scenario and adapter. Fresh subprocesses serve the CLI and MCP trials, while the native adapter performs the typed lookup in process. The experiment calls the adapters directly using fixed inputs. There are no model requests, model tokens, or operator interventions to measure.
+
+```sh
+trial_dir=$(mktemp -d)
+go build -o "$trial_dir/issue-experiment" ./cmd/issue-experiment
+"$trial_dir/issue-experiment" compare --seed 10 > "$trial_dir/report.json"
+"$trial_dir/issue-experiment" compare --seed 10 --fixture holdout-flags
+"$trial_dir/issue-experiment" compare --seed 10 --fixture holdout-csv
+```
+
+For a direct CLI read, run `"$trial_dir/issue-experiment" cli get 17`. To connect a local MCP client, launch the same executable with `mcp` as its sole argument and use its standard input and output. The wrapper negotiates MCP `2025-11-25`, exposes `issue_get` through tool discovery, and includes the same JSON in its structured result and compatibility text. Two local clients verified both representations, one in the comparison runner and a separate raw JSON-RPC client in acceptance tests. [MCP lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) · [Stdio transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) · [Tool results and errors](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
+
+The [raw seed-10 rows](../eval/issue-comparison.tsv) are one local sample using Go 1.25.4 on macOS arm64. All 36 trials passed the oracle, with nine successful lookups and 27 expected failures. Each reserved fixture passed 9/9. Successful reads of issue 17 produced the same payload digest across all interfaces.
+
+| Issue 17, three cold trials per adapter | Median elapsed time | Model-facing JSON bytes | Stdio bytes | JSON-RPC messages |
+| --- | ---: | ---: | ---: | ---: |
+| CLI | 2.24 ms | 400 | 222 | 0 |
+| Native | 0.011 ms | 564 | 0 | 0 |
+| MCP | 2.36 ms | 865 | 1,398 | 7 |
+
+Latency covers dispatch through observed result, including subprocess startup and shutdown and, for MCP, initialization and discovery. Context bytes count the compact JSON of the advertised descriptor, call and result, excluding the common task text. This projection includes the CLI's stdout envelope and both MCP content representations. Stdio bytes count actual input and output, including framing, with CLI argv excluded. Repeating a seed reproduces the non-timing rows and digests. Three samples on one machine are too few to rank CLI and MCP latency reliably.
+
+Failure semantics were consistent, with distinct signals. The CLI exited 2 for invalid ID, 3 for a missing issue, and 4 for denied writes. The native tool returned typed status values. MCP reported the first two as tool errors and refused the unadvertised write through JSON-RPC error `-32602`. The oracle also required failed operations to return zero issue payloads.
+
+Keep the CLI as a useful process baseline and the native call as the simplest local adapter. The MCP wrapper demonstrated reuse by two local clients, with additional discovery, framing, and duplicate result bytes under this projection. That supports keeping it as an experiment. The measured data do not establish whether reuse is worth integration for other clients, whether a persistent MCP process changes the latency tradeoff, or whether different context projections affect model performance.

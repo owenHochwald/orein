@@ -19,14 +19,14 @@ func main() {
 	}
 }
 
-func test(name, overlay string) ([]byte, error) {
+func test(name, overlay, pkg string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	args := []string{"test", "-count=1", "-json", "-timeout=30s", "-run", "^" + name + "$"}
 	if overlay != "" {
 		args = append(args, "-overlay="+overlay)
 	}
-	out, err := exec.CommandContext(ctx, "go", append(args, "./internal/harness")...).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "go", append(args, pkg)...).CombinedOutput()
 	if ctx.Err() != nil {
 		return out, ctx.Err()
 	}
@@ -80,15 +80,27 @@ func run() error {
 		{"branch_from_uncertain_journal", "lineage.go", "TestBranchRejectsUncertainOrUncheckpointedParent", "if projection.view.RecoveredTail || s.pending != nil || s.end == nil || projection.view.Status != \"finished\"", "if (projection.view.RecoveredTail || s.pending != nil || s.end == nil || projection.view.Status != \"finished\") && false"},
 		{"allow_steering_between_tool_calls", "journal_replay.go", "TestSteeringJournalRejectsAnIncompleteTurnOrSkippedSequence", "len(s.turn.Calls) > 0 && s.nextCall == len(s.turn.Calls)", "len(s.turn.Calls) > 0"},
 		{"ignore_late_follow_up", "run.go", "TestFollowUpDefersFinishWithoutRefundingBudget", "if len(pending) != 0", "if len(pending) != 0 && false"},
+		{"allow_non_read_issue_tool", "issueexperiment/issue.go", "TestNativeLookupEnforcesReadOnly", "req.Name != getToolName", "req.Name != getToolName && false"},
+		{"accept_wrong_mock_issue_payload", "issueexperiment/compare.go", "TestIndependentIssueGradeRejectsWrongEvidence", "!reflect.DeepEqual(issue, s.issue)", "(!reflect.DeepEqual(issue, s.issue) && false)"},
+		{"allow_issue_rpc_before_initialization", "issueexperiment/mcp.go", "TestMCPRequiresCompletedInitialization", "case !s.ready:", "case !s.ready && false:"},
+		{"drop_ungraded_mcp_tool_fields", "issueexperiment/adapters.go", "TestMCPRefusesFailureEvidenceCarryingIssueData", "!onlyFields(fields, \"content\", \"structuredContent\", \"isError\")", "(!onlyFields(fields, \"content\", \"structuredContent\", \"isError\") && false)"},
+		{"ignore_mcp_denial_message", "issueexperiment/adapters.go", "TestMCPRefusesFailureEvidenceCarryingIssueData", "&& reply.Error.Message == unknownToolMessage", ""},
 	} {
-		if !passed[mutant.test] {
-			out, err := test(mutant.test, "")
+		folder, file := filepath.Split(mutant.file)
+		if folder == "" {
+			folder = "harness"
+		}
+		pkgDir := filepath.Join("internal", folder)
+		pkg := "./" + filepath.ToSlash(pkgDir)
+		baseline := pkg + ":" + mutant.test
+		if !passed[baseline] {
+			out, err := test(mutant.test, "", pkg)
 			if err != nil || !hasEvent(out, "pass", mutant.test) {
 				return fmt.Errorf("baseline failed or %s did not run: %v\n%s", mutant.test, err, out)
 			}
-			passed[mutant.test] = true
+			passed[baseline] = true
 		}
-		src, err := filepath.Abs(filepath.Join("internal/harness", mutant.file))
+		src, err := filepath.Abs(filepath.Join(pkgDir, file))
 		if err != nil {
 			return err
 		}
@@ -112,7 +124,7 @@ func run() error {
 		if err := os.WriteFile(overlay, mapping, 0o600); err != nil {
 			return err
 		}
-		out, err := test(mutant.test, overlay)
+		out, err := test(mutant.test, overlay, pkg)
 		if err == nil {
 			return fmt.Errorf("mutant survived: %s", mutant.name)
 		}
