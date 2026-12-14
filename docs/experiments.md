@@ -85,9 +85,9 @@ The [raw seed-10 rows](../eval/issue-comparison.tsv) are one local sample using 
 
 | Issue 17, three cold trials per adapter | Median elapsed time | Model-facing JSON bytes | Stdio bytes | JSON-RPC messages |
 | --- | ---: | ---: | ---: | ---: |
-| CLI | 4.60 ms | 400 | 222 | 0 |
-| Native | 0.012 ms | 564 | 0 | 0 |
-| MCP | 4.51 ms | 865 | 1,398 | 7 |
+| CLI | 2.24 ms | 400 | 222 | 0 |
+| Native | 0.011 ms | 564 | 0 | 0 |
+| MCP | 2.36 ms | 865 | 1,398 | 7 |
 
 Latency covers dispatch through observed result, including subprocess startup and shutdown and, for MCP, initialization and discovery. Context bytes count the compact JSON of the advertised descriptor, call and result, excluding the common task text. This projection includes the CLI's stdout envelope and both MCP content representations. Stdio bytes count actual input and output, including framing, with CLI argv excluded. Repeating a seed reproduces the non-timing rows and digests. Three samples on one machine are too few to rank CLI and MCP latency reliably.
 

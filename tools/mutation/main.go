@@ -83,6 +83,7 @@ func run() error {
 		{"allow_non_read_issue_tool", "issueexperiment/issue.go", "TestNativeLookupEnforcesReadOnly", "req.Name != getToolName", "req.Name != getToolName && false"},
 		{"accept_wrong_mock_issue_payload", "issueexperiment/compare.go", "TestIndependentIssueGradeRejectsWrongEvidence", "!reflect.DeepEqual(issue, s.issue)", "(!reflect.DeepEqual(issue, s.issue) && false)"},
 		{"allow_issue_rpc_before_initialization", "issueexperiment/mcp.go", "TestMCPRequiresCompletedInitialization", "case !s.ready:", "case !s.ready && false:"},
+		{"drop_ungraded_mcp_tool_fields", "issueexperiment/adapters.go", "TestMCPRefusesFailureEvidenceCarryingIssueData", "!onlyFields(fields, \"content\", \"structuredContent\", \"isError\")", "(!onlyFields(fields, \"content\", \"structuredContent\", \"isError\") && false)"},
 	} {
 		folder, file := filepath.Split(mutant.file)
 		if folder == "" {

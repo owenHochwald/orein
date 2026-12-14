@@ -69,10 +69,11 @@ type rpcError struct {
 }
 
 type rpcReply struct {
-	Version string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *rpcError       `json:"error,omitempty"`
+	Version  string          `json:"jsonrpc"`
+	ID       json.RawMessage `json:"id,omitempty"`
+	Result   json.RawMessage `json:"result,omitempty"`
+	Error    *rpcError       `json:"error,omitempty"`
+	rawError json.RawMessage
 }
 
 type mcpSession struct {

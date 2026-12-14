@@ -157,6 +157,16 @@ func parseRPCReply(line []byte, id int) (rpcReply, error) {
 		(fields["error"] != nil && reply.Error == nil) {
 		return rpcReply{}, errors.New("MCP response did not match the request")
 	}
+	if raw := fields["error"]; len(raw) != 0 {
+		parts, err := objectFields(raw)
+		if err != nil || !onlyFields(parts, "code", "message", "data") ||
+			len(parts["code"]) == 0 || string(parts["code"]) == "null" || reply.Error.Message == "" || string(parts["data"]) == "null" {
+			return rpcReply{}, errors.New("invalid MCP protocol error")
+		}
+		reply.rawError = raw
+	} else if _, err := objectFields(reply.Result); err != nil {
+		return rpcReply{}, errors.New("invalid MCP result object")
+	}
 	return reply, nil
 }
 
@@ -241,29 +251,40 @@ func mcpObservation(reply rpcReply) (adapterRun, error) {
 		if reply.Error.Code == -32602 && reply.Error.Data == deniedIssue {
 			return adapterRun{
 				observed: observation{outcome: deniedIssue}, signal: "rpc:-32602",
-				context: transcript{Result: encode(reply.Error)},
+				context: transcript{Result: reply.rawError},
 			}, nil
 		}
 		return adapterRun{}, fmt.Errorf("unexpected MCP protocol error %d", reply.Error.Code)
 	}
-	var tool toolReply
-	if _, err := objectFields(reply.Result); err != nil || json.Unmarshal(reply.Result, &tool) != nil ||
-		len(tool.Content) != 1 || tool.Content[0].Type != "text" {
+	fields, err := objectFields(reply.Result)
+	var content []json.RawMessage
+	if err != nil || !onlyFields(fields, "content", "structuredContent", "isError") ||
+		json.Unmarshal(fields["content"], &content) != nil || len(content) != 1 {
 		return adapterRun{}, errors.New("invalid MCP tool result")
 	}
+	block, err := objectFields(content[0])
+	var text textContent
+	if err != nil || !onlyFields(block, "type", "text") || json.Unmarshal(content[0], &text) != nil || text.Type != "text" {
+		return adapterRun{}, errors.New("invalid MCP text result")
+	}
+	isError := string(fields["isError"])
+	structured := fields["structuredContent"]
 	result := adapterRun{context: transcript{Result: reply.Result}, signal: "tool:ok"}
-	if tool.IsError {
-		code := outcome(tool.Content[0].Text)
-		if len(tool.Structured) != 0 || (code != missingIssue && code != invalidIssue) {
+	if isError == "true" {
+		code := outcome(text.Text)
+		if len(structured) != 0 || (code != missingIssue && code != invalidIssue) {
 			return adapterRun{}, errors.New("invalid MCP tool failure")
 		}
 		result.observed.outcome = code
 		result.signal = "tool:error"
 		return result, nil
 	}
-	if len(tool.Structured) == 0 || tool.Content[0].Text != string(tool.Structured) {
+	if isError != "" && isError != "false" {
+		return adapterRun{}, errors.New("invalid MCP result error flag")
+	}
+	if len(structured) == 0 || text.Text != string(structured) {
 		return adapterRun{}, errors.New("MCP text and structured payload differed")
 	}
-	result.observed = observation{outcome: okIssue, payload: tool.Structured}
+	result.observed = observation{outcome: okIssue, payload: structured}
 	return result, nil
 }

@@ -148,3 +148,23 @@ func TestMCPMalformedPackets(t *testing.T) {
 		t.Fatal("child capture did not respect its limit")
 	}
 }
+
+func TestMCPRefusesFailureEvidenceCarryingIssueData(t *testing.T) {
+	for _, tc := range []struct{ name, reply string }{
+		{"extra tool field", `{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"not_found"}],"isError":true,"issue":{"id":17}}}`},
+		{"extra content field", `{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"not_found","issue":{"id":17}}],"isError":true}}`},
+		{"duplicate content field", `{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"ungraded","text":"not_found"}],"isError":true}}`},
+		{"extra protocol error field", `{"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"Unknown tool","data":"denied","issue":{"id":17}}}`},
+		{"duplicate protocol error field", `{"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"Unknown tool","data":{"id":17},"data":"denied"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reply, err := parseRPCReply([]byte(tc.reply), 3)
+			if err == nil {
+				_, err = mcpObservation(reply)
+			}
+			if err == nil {
+				t.Fatal("MCP failure evidence was normalized before its shape was validated")
+			}
+		})
+	}
+}
