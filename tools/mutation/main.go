@@ -66,6 +66,8 @@ func run() error {
 		{"allow_candidate_symlink_mode", "candidate_git.go", "TestCandidatePathValidation", "mode == \"100755\"", "mode == \"100755\" || mode == \"120000\""},
 		{"accept_verification_for_other_patch", "journal_replay.go", "TestCandidateJournalBindsPatchAndVerification", "e.Verification.Digest != s.candidate.Digest || (e.Verification.Result", "(e.Verification.Digest != s.candidate.Digest && false) || (e.Verification.Result"},
 		{"allow_verification_to_change_checkout", "candidate.go", "TestCandidateVerificationRejectsChangedFileMode", "checkErr == nil && before != after", "checkErr == nil && before != after && false"},
+		{"allow_unpermitted_eval_change", "eval_grade.go", "TestEvalRejectsUnpermittedFiles", "fixture.edits[path]; !editable", "fixture.edits[path]; !editable && false"},
+		{"trust_eval_exit_instead_of_observation", "eval_grade.go", "TestEvalRequiresCorrectObservation", "!matchesEvalCheck(check, 0, f.base[\"workers.txt\"], \"\")", "!matchesEvalCheck(check, 0, f.base[\"workers.txt\"], \"\") && false"},
 	} {
 		if !passed[mutant.test] {
 			out, err := test(mutant.test, "")

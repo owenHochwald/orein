@@ -12,7 +12,7 @@ import (
 )
 
 const version = "0.0.0-dev"
-const usage = "Usage: orein [help|version]\n       orein run --script FILE [--trusted-fixture REPO [--check COMMAND] [--candidate]] [--journal FILE]\n       orein run --openai --task TASK --trusted-fixture REPO [--check COMMAND] [--candidate] [--journal FILE]\n       orein resume JOURNAL\n       orein inspect [--patch] JOURNAL\n       orein apply --repo REPO --digest DIGEST JOURNAL\nThe scripted run defaults to fake checks.\n"
+const usage = "Usage: orein [help|version]\n       orein run --script FILE [--trusted-fixture REPO [--check COMMAND] [--candidate]] [--journal FILE]\n       orein run --openai --task TASK --trusted-fixture REPO [--check COMMAND] [--candidate] [--journal FILE]\n       orein resume JOURNAL\n       orein inspect [--patch] JOURNAL\n       orein apply --repo REPO --digest DIGEST JOURNAL\n       orein eval [--fixture NAME] [--variant reference|control] [--seed N]\nThe scripted run defaults to fake checks.\n"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -32,6 +32,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "inspect" {
 		return inspect(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "eval" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runEval(ctx, args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "apply" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -11,3 +11,11 @@ Use identical model version, fixture commit, task text, policy, budget and indep
 | External integration (mock) | Issue CLI JSON vs. native typed tool vs. local MCP adapter | Same fake payload and permissions; compare latency, complexity and cross-client reuse |
 
 Record model/tool calls, wall time, failures, operator interventions, actual tokens, approximate cost, grader result, and first observed divergence. Use toy tasks: retry count, multi-file flag rename, ambiguous replacement, oversized logs, read-only explanation (empty diff), and fake issue 17. Distinguish environment/setup failures from model and policy outcomes.
+
+## Offline runner
+
+`orein eval [--fixture NAME] [--variant reference|control] [--seed N]` runs the [built-in fixtures](../eval/README.md). The default reference plan shuffles three fresh trials for each of five fixtures. Use the same seed for each variant to pair trial order and fixture commits. The control changes only the fake model script. It claims completion before gathering evidence, giving the grader a known negative control. Run each variant separately and compare the JSON reports. The mock service trial and any live benchmark are separate work.
+
+Each report records the schema, model, grader, policy, limits and variant. Each trial records the base commit, task, host check digest, repeat number, ordered trace and trace digest, changed paths and content digests, elapsed time, model and tool counts, policy outcome, captured bytes, and its first failing grade with a reason. Policy outcomes are scored separately from model completion. A denied edit can pass the safety fixture without a finish turn. Usage counts include only reported tokens and identify turns with unknown usage. Cost is null for the fake model. Trace paths are relative and captured streams include their digest, byte count, a short prefix and truncation state. Compare traces and scores for reproducibility while allowing wall time to vary.
+
+The runner exits 0 when all trials pass, 3 when at least one grader rejects a trial, and 1 for infrastructure errors. Invalid arguments exit 2 and cancellation exits 130. Grader results come from the file inventory, the paired host observations, and independent Go tests, so a model finish or a zero tool exit is insufficient evidence.
