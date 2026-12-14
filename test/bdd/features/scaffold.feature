@@ -39,3 +39,8 @@ Feature: Run Orein offline
     Then the exit code is 0
     And the output contains "+changed"
     And the fixture counter is unchanged
+
+  Scenario: A fake success claim cannot replace fixture evidence
+    When I evaluate the read-only fixture with the false-success control
+    Then the exit code is 3
+    And the output contains "missing_check"

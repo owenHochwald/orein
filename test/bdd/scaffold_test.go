@@ -44,6 +44,9 @@ func TestFeatures(t *testing.T) {
 			sc.Step(`^I run the retry-counter script$`, func() error {
 				return invoke("run", "--script", "../fixtures/failed-check.json")
 			})
+			sc.Step(`^I evaluate the read-only fixture with the false-success control$`, func() error {
+				return invoke("eval", "--fixture", "read-only", "--variant", "control")
+			})
 			sc.Step(`^I resume a completed scripted run with a torn journal tail$`, func() error {
 				path := filepath.Join(t.TempDir(), "run.jsonl")
 				if err := invoke("run", "--script", "../fixtures/failed-check.json", "--journal", path); err != nil {

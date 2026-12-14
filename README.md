@@ -50,6 +50,12 @@ orein apply --repo /path/to/synthetic-fixture --digest REVIEWED_DIGEST proposal.
 
 `apply` requires the reviewed digest and the original checkout with a clean index and worktree at the recorded HEAD. It validates the patch and runs `git apply --check`. The explicit application leaves changes unstaged for local review. Keep the destination free of other edits during application.
 
+## Offline evaluation
+
+Run `orein eval` with a local Go toolchain to grade five built-in fixtures, three fresh trials each. The JSON report includes fixture commits, scores and failure reasons, ordered trace evidence, policy and tool counts, available scripted token usage, and elapsed time. Use `--fixture read-only --variant paired --seed 6` to compare the reference and false-success control in shuffled order. The report identifies the first trace divergence per pair. The expected control failures yield exit 3.
+
+The eval CLI accepts built-in names only. It uses a fake model, fixed host checks in disposable local fixture checkouts, and independent graders outside those checkouts. See the [experiment protocol](docs/experiments.md).
+
 ## OpenAI provider
 
 ```sh
