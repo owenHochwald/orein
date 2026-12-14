@@ -60,6 +60,8 @@ The eval CLI accepts built-in names only. It uses a fake model, fixed host check
 
 Run `orein eval --variant tools --seed 7` to compare the permission-gated Bash baseline and Bash with rooted file tools. The seeded fake scripts exercise the same fixture tasks and graders. The report includes raw counts, refusal evidence, and paired trace comparisons.
 
+Run `orein eval --variant context --seed 8` to compare full history and compaction under the same tiny request window. The expected full-history stops yield exit 3 and the report includes both variants. For a scripted `run`, `--context-bytes N --compact` enables compaction. The byte cap also works by itself. Compaction changes the model request projection and leaves the raw journal intact.
+
 ## OpenAI provider
 
 ```sh

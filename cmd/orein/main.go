@@ -12,7 +12,7 @@ import (
 )
 
 const version = "0.0.0-dev"
-const usage = "Usage: orein [help|version]\n       orein run --script FILE [--trusted-fixture REPO [--check COMMAND] [--candidate [--file-tools]]] [--journal FILE]\n       orein run --openai --task TASK --trusted-fixture REPO [--check COMMAND] [--candidate] [--journal FILE]\n       orein resume JOURNAL\n       orein inspect [--patch] JOURNAL\n       orein apply --repo REPO --digest DIGEST JOURNAL\n       orein eval [--fixture NAME] [--variant reference|control|paired|tools] [--seed N]\nThe scripted run defaults to fake checks.\n"
+const usage = "Usage: orein [help|version]\n       orein run --script FILE [--trusted-fixture REPO [--check COMMAND] [--candidate [--file-tools]]] [--journal FILE] [--context-bytes N [--compact]]\n       orein run --openai --task TASK --trusted-fixture REPO [--check COMMAND] [--candidate] [--journal FILE]\n       orein resume JOURNAL\n       orein inspect [--patch] JOURNAL\n       orein apply --repo REPO --digest DIGEST JOURNAL\n       orein eval [--fixture NAME] [--variant reference|control|paired|tools|context] [--seed N]\nThe scripted run defaults to fake checks.\n"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -55,14 +55,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		flags.StringVar(&options.journal, "journal", "", "path to a new durable journal")
 		flags.BoolVar(&options.candidate, "candidate", false, "export the finished fixture changes and verify them in a fresh worktree")
 		flags.BoolVar(&options.fileTools, "file-tools", false, "allow rooted read and exact edit for a scripted fixture candidate")
+		flags.IntVar(&options.context.MaxBytes, "context-bytes", 0, "cap the serialized scripted model request")
+		flags.BoolVar(&options.context.Compact, "compact", false, "fold older complete exchanges to fit the context cap")
 		if err := flags.Parse(args[1:]); err != nil {
 			return 2
 		}
 		scripted := options.script != "" && !options.openAI && options.task == "" &&
 			(options.verification == "" || options.repository != "")
 		provider := options.openAI && options.script == "" && strings.TrimSpace(options.task) != "" && options.repository != ""
+		contextAllowed := options.context.MaxBytes >= 0 && (!options.context.Compact || options.context.MaxBytes > 0) &&
+			(options.context.MaxBytes == 0 || scripted)
 		if flags.NArg() == 0 && (scripted || provider) && (!options.candidate || options.repository != "") &&
-			(!options.fileTools || (scripted && options.candidate)) {
+			(!options.fileTools || (scripted && options.candidate)) && contextAllowed {
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			// Let writes to a closed trace pipe fail so the run can clean up.

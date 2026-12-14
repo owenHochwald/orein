@@ -90,7 +90,7 @@ func TestEvalValidatesTraceEvidence(t *testing.T) {
 		}
 	})
 	limits := DefaultLimits()
-	events, requests, runErr, recordErr := runEvalModel(t.Context(), root, w, f, "reference", limits)
+	events, requests, _, runErr, recordErr := runEvalModel(t.Context(), root, w, f, "reference", limits)
 	if !errors.Is(runErr, ErrDenied) || recordErr != nil || requests != 2 {
 		t.Fatalf("unexpected fixture run: %v, %v, %d requests", runErr, recordErr, requests)
 	}

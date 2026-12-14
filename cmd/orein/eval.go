@@ -16,7 +16,7 @@ func runEval(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	var options harness.EvalOptions
 	flags.StringVar(&options.Fixture, "fixture", "", "run one built-in fixture")
-	flags.StringVar(&options.Variant, "variant", "reference", "reference, control, paired, or a shuffled tools comparison")
+	flags.StringVar(&options.Variant, "variant", "reference", "reference, control, paired, tools, or context")
 	flags.Uint64Var(&options.Seed, "seed", 6, "shuffle seed")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

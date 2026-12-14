@@ -50,6 +50,9 @@ func TestFeatures(t *testing.T) {
 			sc.Step(`^I compare the tool surfaces on an ambiguous edit$`, func() error {
 				return invoke("eval", "--fixture", "ambiguous-edit", "--variant", "tools", "--seed", "7")
 			})
+			sc.Step(`^I compare context modes on a tiny-window coding task$`, func() error {
+				return invoke("eval", "--fixture", "retry-counter", "--variant", "context", "--seed", "8")
+			})
 			sc.Step(`^I resume a completed scripted run with a torn journal tail$`, func() error {
 				path := filepath.Join(t.TempDir(), "run.jsonl")
 				if err := invoke("run", "--script", "../fixtures/failed-check.json", "--journal", path); err != nil {

@@ -40,10 +40,12 @@ type Config struct {
 	Limits      Limits
 	Fixture     *FixtureExecution
 	JournalPath string
+	Context     ContextOptions
 }
 
 type Outcome struct {
 	LastCheck *CheckResult
+	Context   *ContextStats
 }
 
 type EventKind string
@@ -87,7 +89,14 @@ func Run(ctx context.Context, config Config, model Model, runner Runner, journal
 	calls, tokens := limits.Calls, limits.TotalTokens
 	ids := make(map[string]struct{})
 	var outcome Outcome
-	var history []Exchange
+	if config.Context.MaxBytes < 0 || (config.Context.Compact && config.Context.MaxBytes == 0) {
+		return outcome, errors.New("compaction requires a positive context window")
+	}
+	if config.Context.MaxBytes > 0 {
+		outcome.Context = &ContextStats{WindowBytes: config.Context.MaxBytes}
+	}
+	history := requestHistory{options: config.Context}
+	var lastCheck ContextCheck
 	fixture := config.Fixture
 	if fixture != nil {
 		configured := *fixture
@@ -114,12 +123,26 @@ func Run(ctx context.Context, config Config, model Model, runner Runner, journal
 		if allowance == 0 {
 			return outcome, fmt.Errorf("%w: tokens", ErrLimit)
 		}
-		turn, err := model.Next(ctx, Request{
+		pins := ContextPins{Limits: limits, TurnsRemaining: turns.remaining, CallsRemaining: calls, TokensRemaining: tokens}
+		if fixture != nil {
+			pins.FixtureVerification = fixture.Verification
+			pins.BashRequiresApproval = true
+			pins.BashApprovalConfigured = fixture.Approve != nil
+		}
+		if lastCheck.CallID != "" {
+			snapshot := lastCheck
+			pins.LastCheck = &snapshot
+		}
+		request, err := history.project(Request{
 			Task: config.Task, Check: config.Check, MaxOutputTokens: allowance,
 			BashAvailable:      fixture != nil,
 			FileToolsAvailable: fixture != nil && fixture.FileTools,
-			History:            cloneHistory(history),
-		})
+			Pins:               pins,
+		}, outcome.Context)
+		if err != nil {
+			return outcome, err
+		}
+		turn, err := model.Next(ctx, request)
 		if cause := context.Cause(ctx); cause != nil {
 			return outcome, cause
 		}
@@ -198,10 +221,11 @@ func Run(ctx context.Context, config Config, model Model, runner Runner, journal
 			}
 			if result.Check != nil {
 				outcome.LastCheck = result.Check
+				lastCheck = ContextCheck{CallID: call.ID, ExitCode: result.Check.ExitCode}
 			}
 			exchange.Results = append(exchange.Results, result)
 		}
-		history = append(history, exchange)
+		history.exchanges = append(history.exchanges, exchange)
 	}
 }
 
