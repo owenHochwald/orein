@@ -47,3 +47,22 @@ The seed shuffles three fresh pairs on both `retry-counter` and `multi-file-flag
 In the [seed-8 trial results](../eval/context-comparison.tsv), full history stopped before its third model request with four recorded check results in each trial. Compaction completed all six trials and kept all six check results in each raw trace. It folded two exchanges over two compactions per trial. The compacted requests peaked at 3,594 bytes for retry and 3,275 bytes for flags. The corresponding blocked full-history requests were 5,346 and 5,027 bytes. The paired traces share the original prefix up to the full-history stop. A separate regression compares complete compacted and unwindowed scripted journals byte for byte.
 
 The cap counts the JSON representation of an Orein model request. The scripted token figures are synthetic and cost is unavailable. This comparison demonstrates request fit and task completion with fixed fake scripts. Older folded output remains in the journal and its original wording no longer appears in the model request. The newest complete exchange stays verbatim, even if that means stopping because the byte cap is too small. Provider continuation and model quality are outside this experiment.
+
+## Journal lineage and steering
+
+Run the experiments separately from the root. Each command repeats its fixed synthetic fixture three times using the existing Go test gates. The Go assertions grade exact journal order, fixture bytes, or known checkpoint identity independently of the scripted model's completion text.
+
+```sh
+go test -count=3 -v ./internal/harness -run '^TestBranchHistoryUsesExplicitWorkspaceCheckpoint$'
+go test -count=3 -v ./internal/harness -run '^(TestSteeringWaitsForWholeDurableExchange|TestFollowUpDefersFinishWithoutRefundingBudget)$'
+go test -count=3 -v ./test/acceptance -run '^(TestLineageRequiresAnExplicitCheckpoint|TestOperatorCanQueueWhileFixtureCheckIsInFlight)$'
+```
+
+| Experiment | Observed result per repeat |
+| --- | --- |
+| Lineage | One finished parent stayed byte-identical while two child journals recorded separate results. Both used the new explicit checkpoint and inherited zero effects. The old checkpoint and a pending parent were refused in the regression suite. |
+| Steering | Both the control and steered runs executed two checks and made two model requests. The steered run journaled the two FIFO messages only after both results, and the scripted stand-in acknowledged the ordered follow-up. The separate late-follow-up case recorded one deferred finish and charged its turn and reported tokens. |
+
+Lineage supplies immediate-parent tool exchanges as advisory context. The child journal stores the parent's digest and record count, so keep the original file if you want to resolve the link later. A detached worktree at the selected commit starts from that commit's files. The command leaves the source branch, worktree files and index at their existing state. Uncommitted data in an old worktree is outside the lineage record.
+
+Steering receipts describe queued text. A journal steering record means the run admitted that text for a model request, subject to cancellation and the existing request and execution gates. A run that stops with messages still in its mailbox leaves them unapplied. These experiments establish behavior for scripted local fixtures. Operator workload, real-model response quality and worktree restoration are outside the measurements.

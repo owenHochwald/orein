@@ -56,3 +56,8 @@ Feature: Run Orein offline
     Then the exit code is 3
     And the output contains "context_limit"
     And the output contains "oracle_passed"
+
+  Scenario: A journal branch requires an explicit workspace checkpoint
+    When I request a journal branch without a checkpoint
+    Then the exit code is 2
+    And the output contains "explicit checkpoint"

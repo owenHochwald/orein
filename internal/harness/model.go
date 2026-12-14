@@ -12,14 +12,16 @@ type Model interface {
 }
 
 type Request struct {
-	Task               string          `json:"task"`
-	Check              string          `json:"check"`
-	BashAvailable      bool            `json:"bash_available"`
-	FileToolsAvailable bool            `json:"file_tools_available"`
-	MaxOutputTokens    uint            `json:"max_output_tokens"`
-	Pins               ContextPins     `json:"pins"`
-	Compacted          *ContextSummary `json:"compacted,omitempty"`
-	History            []Exchange      `json:"history,omitempty"`
+	Task               string            `json:"task"`
+	Check              string            `json:"check"`
+	BashAvailable      bool              `json:"bash_available"`
+	FileToolsAvailable bool              `json:"file_tools_available"`
+	MaxOutputTokens    uint              `json:"max_output_tokens"`
+	Pins               ContextPins       `json:"pins"`
+	Compacted          *ContextSummary   `json:"compacted,omitempty"`
+	History            []Exchange        `json:"history,omitempty"`
+	Parent             *ParentHistory    `json:"parent,omitempty"`
+	Steering           []SteeringMessage `json:"steering,omitempty"`
 }
 
 type Exchange struct {

@@ -53,6 +53,13 @@ func TestFeatures(t *testing.T) {
 			sc.Step(`^I compare context modes on a tiny-window coding task$`, func() error {
 				return invoke("eval", "--fixture", "retry-counter", "--variant", "context", "--seed", "8")
 			})
+			sc.Step(`^I request a journal branch without a checkpoint$`, func() error {
+				fixtureRepo := fixture.NewRepo(t)
+				root := t.TempDir()
+				return invokeCommand(fixtureRepo.Command(bin, "run", "--script", "../fixtures/failed-check.json",
+					"--trusted-fixture", fixtureRepo.Dir, "--parent-journal", filepath.Join(root, "parent.jsonl"),
+					"--journal", filepath.Join(root, "child.jsonl")))
+			})
 			sc.Step(`^I resume a completed scripted run with a torn journal tail$`, func() error {
 				path := filepath.Join(t.TempDir(), "run.jsonl")
 				if err := invoke("run", "--script", "../fixtures/failed-check.json", "--journal", path); err != nil {

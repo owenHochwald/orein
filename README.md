@@ -34,6 +34,12 @@ orein resume demo.jsonl
 
 A hard stop can leave a fixture worktree or child process behind. An uncertain action may have run or partially run. Recovery leaves that worktree and its processes alone for manual inspection.
 
+## Branch a journal or steer a scripted run
+
+To start a new scripted fixture session with parent context, use `--parent-journal PARENT --checkpoint SHA --journal CHILD` with `--trusted-fixture REPO`. The checkpoint must be the full commit ID of the same clean source checkout's current HEAD. Orein opens a fresh detached worktree at that checkpoint. `inspect CHILD` reports the parent digest, parent base, and selected checkpoint. The child has its own history, budgets, approvals, and candidate verification.
+
+For explicit operator input, start a scripted run with `--journal JOURNAL --steering MAILBOX`. From another terminal, submit text with `orein steer MAILBOX 'Keep the existing default'` or `orein steer --follow-up MAILBOX 'Explain the chosen default'`. The receipt confirms the queue entry. The journal records admission at the next whole-turn boundary, after all tool results are durable. Queued input can defer a proposed finish when there is budget for another request. A scripted demonstration needs a continuation turn to act on the extra request. See the [separate lineage and steering experiments](docs/experiments.md#journal-lineage-and-steering).
+
 ## Verify and apply a candidate
 
 Add `--candidate` to a trusted fixture run to preserve its final changes in the journal. Orein exports a Git patch of up to 64 KiB from the recorded base, including tracked changes and new regular files allowed by the repository's Git ignore rules. The existing shell approval gate still governs model-proposed edits.

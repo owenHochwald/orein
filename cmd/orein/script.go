@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"github.com/owenHochwald/orein/internal/harness"
@@ -33,14 +34,27 @@ type runOptions struct {
 	candidate    bool
 	fileTools    bool
 	context      harness.ContextOptions
+	parent       string
+	checkpoint   string
+	steering     string
 }
 
 func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) (code int) {
 	var failure error
 	var workspace *harness.Workspace
 	var durable *harness.FileJournal
+	var mailbox *harness.SteeringMailbox
 	var trace *runTrace
 	defer func() {
+		if mailbox != nil {
+			sealCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			err := mailbox.Seal(sealCtx)
+			cancel()
+			if err != nil {
+				failure = errors.Join(failure, fmt.Errorf("seal steering mailbox: %w", err))
+				code = 1
+			}
+		}
 		if workspace != nil {
 			if err := workspace.Close(); err != nil {
 				if trace == nil || trace.interrupted == nil {
@@ -94,7 +108,11 @@ func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) 
 
 	if options.repository != "" {
 		var err error
-		workspace, err = harness.OpenWorkspace(ctx, options.repository)
+		if options.parent != "" {
+			workspace, err = harness.OpenCheckpointWorkspace(ctx, options.repository, options.checkpoint)
+		} else {
+			workspace, err = harness.OpenWorkspace(ctx, options.repository)
+		}
 		if err != nil {
 			failure = err
 			return runExitCode(err)
@@ -103,6 +121,16 @@ func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) 
 			Workspace: workspace, Verification: options.verification, Approve: approveOnTerminal, FileTools: options.fileTools,
 		}
 	}
+	var lineage *harness.Lineage
+	if options.parent != "" {
+		var err error
+		config.Parent, err = harness.LoadParentHistory(options.parent, workspace)
+		if err != nil {
+			failure = fmt.Errorf("load parent journal: %w", err)
+			return 1
+		}
+		lineage = &config.Parent.Link
+	}
 	if workspace != nil || options.journal != "" {
 		var err error
 		config.JournalPath, err = harness.JournalPath(options.journal, workspace)
@@ -110,12 +138,22 @@ func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) 
 			durable, err = harness.CreateJournal(config.JournalPath, harness.JournalStart{
 				Task: config.Task, Check: config.Check, ModelID: config.ModelID, Limits: config.Limits,
 				Fixture: workspace != nil, Candidate: options.candidate, FileTools: options.fileTools,
+				Lineage: lineage, Steering: options.steering != "",
 			})
 		}
 		if err != nil {
 			failure = fmt.Errorf("create journal: %w", err)
 			return 1
 		}
+	}
+	if options.steering != "" {
+		var err error
+		mailbox, err = harness.CreateSteeringMailbox(options.steering, workspace)
+		if err != nil {
+			failure = fmt.Errorf("create steering mailbox: %w", err)
+			return 1
+		}
+		config.Steering = mailbox.Poll
 	}
 
 	encoder := json.NewEncoder(stdout)

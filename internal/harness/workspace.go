@@ -15,22 +15,36 @@ import (
 const gitTimeout = 30 * time.Second
 
 type Workspace struct {
-	root      string
-	repo      string
-	dir       string
-	home      string
-	base      string
-	gitDir    string
-	gitCommon string
-	ignoreGit string
-	linked    bool
-	identity  os.FileInfo
-	fileMu    sync.Mutex
+	root       string
+	repo       string
+	dir        string
+	home       string
+	base       string
+	checkpoint string
+	gitDir     string
+	gitCommon  string
+	ignoreGit  string
+	linked     bool
+	identity   os.FileInfo
+	fileMu     sync.Mutex
 }
 
 // OpenWorkspace checks out the recorded HEAD of a trusted local fixture.
 // The linked worktree separates ordinary edits from the source checkout.
 func OpenWorkspace(ctx context.Context, repository string) (*Workspace, error) {
+	return openWorkspace(ctx, repository, "")
+}
+
+// OpenCheckpointWorkspace requires the caller to name the full, current
+// clean HEAD. It never checks out or resets the caller's source checkout.
+func OpenCheckpointWorkspace(ctx context.Context, repository, checkpoint string) (*Workspace, error) {
+	if !validCommitID(checkpoint) {
+		return nil, errors.New("checkpoint must be a full lowercase Git commit ID")
+	}
+	return openWorkspace(ctx, repository, checkpoint)
+}
+
+func openWorkspace(ctx context.Context, repository, checkpoint string) (*Workspace, error) {
 	w, err := newWorkspace(repository)
 	if err != nil {
 		return nil, err
@@ -40,6 +54,10 @@ func OpenWorkspace(ctx context.Context, repository string) (*Workspace, error) {
 	if err := w.inspectCheckout(ctx); err != nil {
 		return nil, errors.Join(err, w.Close())
 	}
+	if checkpoint != "" && w.base != checkpoint {
+		return nil, errors.Join(errors.New("checkpoint must match the clean source HEAD"), w.Close())
+	}
+	w.checkpoint = checkpoint
 	w.linked = true
 	if _, err := w.git(ctx, "worktree", "add", "--detach", "--", w.dir, w.base); err != nil {
 		return nil, errors.Join(err, w.Close())
