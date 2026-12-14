@@ -76,6 +76,10 @@ func run() error {
 		{"discard_active_context_exchange", "context.go", "TestContextRejectsOversizePinnedOrActive", "len(request.History) <= 1", "len(request.History) == 0"},
 		{"project_incomplete_context_exchange", "context.go", "TestContextRejectsIncompleteOrMisorderedExchange", "if !completeContextExchange(exchange)", "if !completeContextExchange(exchange) && false"},
 		{"unpin_context_limits", "run.go", "TestContextCompactionPreservesRawJournal", "ContextPins{Limits: limits,", "ContextPins{Limits: Limits{},"},
+		{"allow_unselected_branch_checkpoint", "workspace.go", "TestBranchHistoryUsesExplicitWorkspaceCheckpoint", "checkpoint != \"\" && w.base != checkpoint", "checkpoint != \"\" && w.base != checkpoint && false"},
+		{"branch_from_uncertain_journal", "lineage.go", "TestBranchRejectsUncertainOrUncheckpointedParent", "if projection.view.RecoveredTail || s.pending != nil || s.end == nil || projection.view.Status != \"finished\"", "if (projection.view.RecoveredTail || s.pending != nil || s.end == nil || projection.view.Status != \"finished\") && false"},
+		{"allow_steering_between_tool_calls", "journal_replay.go", "TestSteeringJournalRejectsAnIncompleteTurnOrSkippedSequence", "len(s.turn.Calls) > 0 && s.nextCall == len(s.turn.Calls)", "len(s.turn.Calls) > 0"},
+		{"ignore_late_follow_up", "run.go", "TestFollowUpDefersFinishWithoutRefundingBudget", "if len(pending) != 0", "if len(pending) != 0 && false"},
 	} {
 		if !passed[mutant.test] {
 			out, err := test(mutant.test, "")

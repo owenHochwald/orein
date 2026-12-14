@@ -12,7 +12,7 @@ import (
 )
 
 const version = "0.0.0-dev"
-const usage = "Usage: orein [help|version]\n       orein run --script FILE [--trusted-fixture REPO [--check COMMAND] [--candidate [--file-tools]]] [--journal FILE] [--context-bytes N [--compact]]\n       orein run --openai --task TASK --trusted-fixture REPO [--check COMMAND] [--candidate] [--journal FILE]\n       orein resume JOURNAL\n       orein inspect [--patch] JOURNAL\n       orein apply --repo REPO --digest DIGEST JOURNAL\n       orein eval [--fixture NAME] [--variant reference|control|paired|tools|context] [--seed N]\nThe scripted run defaults to fake checks.\n"
+const usage = "Usage: orein [help|version]\n       orein run --script FILE [--trusted-fixture REPO [--check COMMAND] [--candidate [--file-tools]]] [--journal FILE] [--context-bytes N [--compact]]\n       orein run --script FILE --trusted-fixture REPO --parent-journal PARENT --checkpoint SHA --journal CHILD\n       orein run --script FILE --journal JOURNAL --steering MAILBOX\n       orein steer [--follow-up] MAILBOX TEXT\n       orein run --openai --task TASK --trusted-fixture REPO [--check COMMAND] [--candidate] [--journal FILE]\n       orein resume JOURNAL\n       orein inspect [--patch] JOURNAL\n       orein apply --repo REPO --digest DIGEST JOURNAL\n       orein eval [--fixture NAME] [--variant reference|control|paired|tools|context] [--seed N]\nThe scripted run defaults to fake checks.\n"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -29,6 +29,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) == 2 && args[0] == "resume" {
 		return resume(args[1], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "steer" {
+		return steer(args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "inspect" {
 		return inspect(args[1:], stdout, stderr)
@@ -57,12 +60,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 		flags.BoolVar(&options.fileTools, "file-tools", false, "allow rooted read and exact edit for a scripted fixture candidate")
 		flags.IntVar(&options.context.MaxBytes, "context-bytes", 0, "cap the serialized scripted model request")
 		flags.BoolVar(&options.context.Compact, "compact", false, "fold older complete exchanges to fit the context cap")
+		flags.StringVar(&options.parent, "parent-journal", "", "link a finished scripted fixture journal")
+		flags.StringVar(&options.checkpoint, "checkpoint", "", "require this full commit ID at the clean fixture HEAD")
+		flags.StringVar(&options.steering, "steering", "", "create a new private operator mailbox")
 		if err := flags.Parse(args[1:]); err != nil {
 			return 2
 		}
 		scripted := options.script != "" && !options.openAI && options.task == "" &&
 			(options.verification == "" || options.repository != "")
 		provider := options.openAI && options.script == "" && strings.TrimSpace(options.task) != "" && options.repository != ""
+		if (options.parent != "" || options.checkpoint != "") &&
+			(!scripted || options.parent == "" || options.checkpoint == "" || options.repository == "" || options.journal == "") {
+			fmt.Fprintln(stderr, "parent-linked runs need a scripted fixture, a parent journal, an explicit checkpoint and a new journal")
+			return 2
+		}
+		if options.steering != "" && (!scripted || options.journal == "") {
+			fmt.Fprintln(stderr, "steering needs a scripted run and a new journal")
+			return 2
+		}
 		contextAllowed := options.context.MaxBytes >= 0 && (!options.context.Compact || options.context.MaxBytes > 0) &&
 			(options.context.MaxBytes == 0 || scripted)
 		if flags.NArg() == 0 && (scripted || provider) && (!options.candidate || options.repository != "") &&

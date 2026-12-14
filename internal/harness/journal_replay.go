@@ -7,13 +7,15 @@ import (
 )
 
 type JournalStart struct {
-	Task      string `json:"task"`
-	Check     string `json:"check"`
-	ModelID   string `json:"model_id,omitempty"`
-	Limits    Limits `json:"limits"`
-	Fixture   bool   `json:"fixture"`
-	Candidate bool   `json:"candidate,omitempty"`
-	FileTools bool   `json:"file_tools,omitempty"`
+	Task      string   `json:"task"`
+	Check     string   `json:"check"`
+	ModelID   string   `json:"model_id,omitempty"`
+	Limits    Limits   `json:"limits"`
+	Fixture   bool     `json:"fixture"`
+	Candidate bool     `json:"candidate,omitempty"`
+	FileTools bool     `json:"file_tools,omitempty"`
+	Lineage   *Lineage `json:"lineage,omitempty"`
+	Steering  bool     `json:"steering,omitempty"`
 }
 
 type JournalEnd struct {
@@ -27,26 +29,30 @@ type PendingIntent struct {
 }
 
 type Recovery struct {
-	Status        string         `json:"status"`
-	Events        uint64         `json:"events"`
-	Base          string         `json:"base,omitempty"`
-	ExitCode      *int           `json:"exit_code,omitempty"`
-	Pending       *PendingIntent `json:"pending,omitempty"`
-	RecoveredTail bool           `json:"recovered_tail,omitempty"`
+	Status            string         `json:"status"`
+	Events            uint64         `json:"events"`
+	Base              string         `json:"base,omitempty"`
+	ExitCode          *int           `json:"exit_code,omitempty"`
+	Pending           *PendingIntent `json:"pending,omitempty"`
+	RecoveredTail     bool           `json:"recovered_tail,omitempty"`
+	Lineage           *Lineage       `json:"lineage,omitempty"`
+	SteeringDelivered uint64         `json:"steering_delivered,omitempty"`
 }
 
 type journalState struct {
-	start        *JournalStart
-	session      *FixtureSession
-	turn         *Turn
-	nextCall     int
-	ids          map[string]struct{}
-	pending      *PendingIntent
-	end          *JournalEnd
-	stopped      bool
-	checkExit    int
-	candidate    *Candidate
-	verification *CandidateVerification
+	start            *JournalStart
+	session          *FixtureSession
+	turn             *Turn
+	nextCall         int
+	ids              map[string]struct{}
+	pending          *PendingIntent
+	end              *JournalEnd
+	stopped          bool
+	checkExit        int
+	candidate        *Candidate
+	verification     *CandidateVerification
+	steered          uint64
+	awaitingSteering bool
 }
 
 // accept validates the trace in the same order the host authorizes effects.
@@ -60,6 +66,10 @@ func (s *journalState) accept(e Event) error {
 		if s.start != nil || e.Start == nil || e.Start.Task == "" || (e.Start.FileTools && !e.Start.Fixture) {
 			return errors.New("invalid journal start")
 		}
+		if (e.Start.Lineage != nil && (!e.Start.Fixture || !e.Start.Lineage.valid())) ||
+			(e.Start.ModelID != "" && (e.Start.Lineage != nil || e.Start.Steering)) {
+			return errors.New("invalid scripted lineage or steering configuration")
+		}
 		s.start = e.Start
 		s.ids = make(map[string]struct{})
 	case EventSession:
@@ -69,9 +79,24 @@ func (s *journalState) accept(e Event) error {
 			e.Session.ModelID != s.start.ModelID || e.Session.Limits != s.start.Limits || e.Session.FileTools != s.start.FileTools {
 			return errors.New("invalid fixture session")
 		}
+		if s.start.Lineage != nil && s.start.Lineage.Checkpoint != e.Session.Base {
+			return errors.New("session base differs from the explicit lineage checkpoint")
+		}
 		s.session = e.Session
+	case EventSteering:
+		if e.Steering == nil || !s.start.Steering || !s.steeringBoundary() || s.steered >= maxSteeringMessages ||
+			e.Steering.Sequence != s.steered+1 || !e.Steering.valid() {
+			return errors.New("steering does not match the next safe boundary")
+		}
+		s.steered++
+		s.awaitingSteering = false
+	case EventFinishDeferred:
+		if !s.start.Steering || !s.steeringBoundary() || s.awaitingSteering || e.Turn == nil || len(e.Turn.Calls) != 0 {
+			return errors.New("invalid deferred finish")
+		}
+		s.awaitingSteering = true
 	case EventTurn:
-		if e.Turn == nil || s.stopped || (s.start.Fixture && s.session == nil) ||
+		if e.Turn == nil || s.stopped || s.awaitingSteering || (s.start.Fixture && s.session == nil) ||
 			(s.turn != nil && (len(s.turn.Calls) == 0 || s.nextCall != len(s.turn.Calls))) {
 			return errors.New("unexpected model turn")
 		}
@@ -132,9 +157,14 @@ func (s *journalState) accept(e Event) error {
 	return nil
 }
 
+func (s *journalState) steeringBoundary() bool {
+	return (!s.start.Fixture || s.session != nil) && s.pending == nil && !s.stopped && s.candidate == nil &&
+		(s.turn == nil || (len(s.turn.Calls) > 0 && s.nextCall == len(s.turn.Calls)))
+}
+
 func singleJournalPayload(e Event) bool {
 	count := 0
-	for _, exists := range []bool{e.Start != nil, e.Session != nil, e.Turn != nil, e.Call != nil, e.Result != nil, e.Candidate != nil, e.Verification != nil, e.End != nil} {
+	for _, exists := range []bool{e.Start != nil, e.Session != nil, e.Turn != nil, e.Call != nil, e.Result != nil, e.Candidate != nil, e.Verification != nil, e.End != nil, e.Steering != nil} {
 		if exists {
 			count++
 		}
@@ -200,7 +230,7 @@ func (s *journalState) validExit(code int) bool {
 }
 
 func (s *journalState) recovery() Recovery {
-	view := Recovery{Status: "paused", Pending: s.pending}
+	view := Recovery{Status: "paused", Pending: s.pending, Lineage: s.start.Lineage, SteeringDelivered: s.steered}
 	if s.session != nil {
 		view.Base = s.session.Base
 	}

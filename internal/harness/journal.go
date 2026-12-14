@@ -261,17 +261,29 @@ type journalProjection struct {
 }
 
 func readFileJournal(file *os.File) (journalProjection, error) {
-	info, err := file.Stat()
+	reader, err := journalReader(file)
 	if err != nil {
 		return journalProjection{}, err
 	}
-	if info.Size() > maxJournalBytes {
-		return journalProjection{}, errors.New("journal exceeds its storage limit")
+	return readJournal(reader)
+}
+
+func journalReader(file *os.File) (*io.SectionReader, error) {
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
 	}
-	return readJournal(io.NewSectionReader(file, 0, info.Size()))
+	if info.Size() > maxJournalBytes {
+		return nil, errors.New("journal exceeds its storage limit")
+	}
+	return io.NewSectionReader(file, 0, info.Size()), nil
 }
 
 func readJournal(reader io.Reader) (journalProjection, error) {
+	return scanJournal(reader, nil)
+}
+
+func scanJournal(reader io.Reader, observe func(Event) error) (journalProjection, error) {
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 64<<10), maxJournalLine+1)
 	scanner.Split(splitJournalLine)
@@ -288,6 +300,9 @@ func readJournal(reader io.Reader) (journalProjection, error) {
 		event, err := decodeJournalRecord(seq+1, line)
 		if err == nil {
 			err = state.accept(event)
+		}
+		if err == nil && observe != nil {
+			err = observe(event)
 		}
 		if err != nil {
 			return journalProjection{}, fmt.Errorf("journal record %d: %w", seq+1, err)

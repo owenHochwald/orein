@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -41,6 +42,8 @@ type Config struct {
 	Fixture     *FixtureExecution
 	JournalPath string
 	Context     ContextOptions
+	Parent      *ParentHistory
+	Steering    SteeringSource
 }
 
 type Outcome struct {
@@ -51,15 +54,17 @@ type Outcome struct {
 type EventKind string
 
 const (
-	EventStart        EventKind = "start"
-	EventSession      EventKind = "session"
-	EventTurn         EventKind = "turn"
-	EventIntent       EventKind = "intent"
-	EventResult       EventKind = "result"
-	EventCandidate    EventKind = "candidate"
-	EventVerifyIntent EventKind = "verify_intent"
-	EventVerification EventKind = "verification"
-	EventEnd          EventKind = "end"
+	EventStart          EventKind = "start"
+	EventSession        EventKind = "session"
+	EventSteering       EventKind = "steering"
+	EventFinishDeferred EventKind = "finish_deferred"
+	EventTurn           EventKind = "turn"
+	EventIntent         EventKind = "intent"
+	EventResult         EventKind = "result"
+	EventCandidate      EventKind = "candidate"
+	EventVerifyIntent   EventKind = "verify_intent"
+	EventVerification   EventKind = "verification"
+	EventEnd            EventKind = "end"
 )
 
 type Event struct {
@@ -73,6 +78,7 @@ type Event struct {
 	Candidate    *Candidate             `json:"candidate,omitempty"`
 	Verification *CandidateVerification `json:"verification,omitempty"`
 	End          *JournalEnd            `json:"end,omitempty"`
+	Steering     *SteeringMessage       `json:"steering,omitempty"`
 }
 
 // Journal appends events synchronously in run order. An error stops the run.
@@ -96,8 +102,14 @@ func Run(ctx context.Context, config Config, model Model, runner Runner, journal
 		outcome.Context = &ContextStats{WindowBytes: config.Context.MaxBytes}
 	}
 	history := requestHistory{options: config.Context}
+	steering := runSteering{source: config.Steering}
+	parent := config.Parent.clone()
 	var lastCheck ContextCheck
 	fixture := config.Fixture
+	if parent != nil && (fixture == nil || fixture.Workspace == nil || !parent.Link.valid() ||
+		parent.Link.Checkpoint != fixture.Workspace.checkpoint) {
+		return outcome, errors.New("parent history requires the selected fixture checkpoint")
+	}
 	if fixture != nil {
 		configured := *fixture
 		fixture = &configured
@@ -123,6 +135,10 @@ func Run(ctx context.Context, config Config, model Model, runner Runner, journal
 		if allowance == 0 {
 			return outcome, fmt.Errorf("%w: tokens", ErrLimit)
 		}
+		pending, err := steering.poll(ctx, false)
+		if err != nil {
+			return outcome, err
+		}
 		pins := ContextPins{Limits: limits, TurnsRemaining: turns.remaining, CallsRemaining: calls, TokensRemaining: tokens}
 		if fixture != nil {
 			pins.FixtureVerification = fixture.Verification
@@ -138,8 +154,13 @@ func Run(ctx context.Context, config Config, model Model, runner Runner, journal
 			BashAvailable:      fixture != nil,
 			FileToolsAvailable: fixture != nil && fixture.FileTools,
 			Pins:               pins,
+			Parent:             parent.clone(),
+			Steering:           append(slices.Clone(steering.delivered), pending...),
 		}, outcome.Context)
 		if err != nil {
+			return outcome, err
+		}
+		if err := steering.deliver(pending, journal); err != nil {
 			return outcome, err
 		}
 		turn, err := model.Next(ctx, request)
@@ -167,6 +188,18 @@ func Run(ctx context.Context, config Config, model Model, runner Runner, journal
 			return outcome, err
 		}
 		calls -= uint(len(turn.Calls))
+		if len(turn.Calls) == 0 {
+			pending, err := steering.poll(ctx, true)
+			if err != nil {
+				return outcome, err
+			}
+			if len(pending) != 0 {
+				if err := appendEvent(journal, Event{Kind: EventFinishDeferred, Turn: &turn}); err != nil {
+					return outcome, err
+				}
+				continue
+			}
+		}
 		if err := appendEvent(journal, Event{Kind: EventTurn, Turn: &turn}); err != nil {
 			return outcome, err
 		}
