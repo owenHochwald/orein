@@ -32,6 +32,7 @@ type runOptions struct {
 	journal      string
 	candidate    bool
 	fileTools    bool
+	context      harness.ContextOptions
 }
 
 func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) (code int) {
@@ -63,7 +64,7 @@ func runTask(ctx context.Context, options runOptions, stdout, stderr io.Writer) 
 			writeRunDiagnostic(stderr, failure)
 		}
 	}()
-	config := harness.Config{Limits: harness.DefaultLimits()}
+	config := harness.Config{Limits: harness.DefaultLimits(), Context: options.context}
 	var model harness.Model
 	var runner harness.Runner
 	if options.openAI {

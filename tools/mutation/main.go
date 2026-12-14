@@ -73,6 +73,9 @@ func run() error {
 		{"follow_rooted_file_parent_symlink", "file_tools.go", "TestRootedFileToolsRefuseRedirectedPaths", "if !checkFileAncestors(root, name)", "if !checkFileAncestors(root, name) && false"},
 		{"edit_without_durable_intent", "run.go", "TestFileEditRequiresDurableIntentAndOptIn", "appendEvent(journal, Event{Kind: EventIntent, Call: &call, Action: &action}); err != nil", "appendEvent(journal, Event{Kind: EventIntent, Call: &call, Action: &action}); err != nil && false"},
 		{"normalize_malformed_edit_preimage", "file_tools.go", "TestExactEditDoesNotNormalizeMalformedUnicode", "!validFileUnicodeEscapes(raw)", "(!validFileUnicodeEscapes(raw) && false)"},
+		{"discard_active_context_exchange", "context.go", "TestContextRejectsOversizePinnedOrActive", "len(request.History) <= 1", "len(request.History) == 0"},
+		{"project_incomplete_context_exchange", "context.go", "TestContextRejectsIncompleteOrMisorderedExchange", "if !completeContextExchange(exchange)", "if !completeContextExchange(exchange) && false"},
+		{"unpin_context_limits", "run.go", "TestContextCompactionPreservesRawJournal", "ContextPins{Limits: limits,", "ContextPins{Limits: Limits{},"},
 	} {
 		if !passed[mutant.test] {
 			out, err := test(mutant.test, "")

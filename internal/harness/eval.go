@@ -57,6 +57,7 @@ type EvalTrial struct {
 	Trace         []evalTraceEvent `json:"trace"`
 	TraceDigest   string           `json:"trace_sha256,omitempty"`
 	Grade         EvalGrade        `json:"grade"`
+	Context       *ContextStats    `json:"context,omitempty"`
 }
 
 type EvalMetrics struct {
@@ -150,6 +151,7 @@ func Eval(ctx context.Context, options EvalOptions) (EvalReport, error) {
 
 func planEval(options EvalOptions) ([]evalTrialPlan, error) {
 	var variants []string
+	fixtures := evalFixtures()
 	switch options.Variant {
 	case "reference", "control":
 		variants = []string{options.Variant}
@@ -157,11 +159,14 @@ func planEval(options EvalOptions) ([]evalTrialPlan, error) {
 		variants = []string{"reference", "control"}
 	case "tools":
 		variants = []string{evalBashOnly, evalPreciseTools}
+	case "context":
+		variants = []string{evalFullContext, evalCompactContext}
+		fixtures = evalContextFixtures()
 	default:
-		return nil, fmt.Errorf("%w: variant must be reference, control, paired or tools", ErrEvalOptions)
+		return nil, fmt.Errorf("%w: variant must be reference, control, paired, tools or context", ErrEvalOptions)
 	}
 	var plan []evalTrialPlan
-	for _, fixture := range evalFixtures() {
+	for _, fixture := range fixtures {
 		if (options.Fixture == "" && fixture.holdout) || (options.Fixture != "" && fixture.name != options.Fixture) {
 			continue
 		}
@@ -205,7 +210,8 @@ func runEvalTrial(ctx context.Context, suiteRoot string, item evalTrialPlan, lim
 	}()
 	trial.Base = w.base
 
-	events, requests, runErr, evidenceErr := runEvalModel(ctx, root, w, f, item.variant, limits)
+	events, requests, stats, runErr, evidenceErr := runEvalModel(ctx, root, w, f, item.variant, limits)
+	trial.Context = stats
 	trial.RunOutcome, _ = evalOutcome(runErr)
 	evidence, err := inspectEvalTrace(events, w, f, item.variant, limits, runErr)
 	trial.Trace, trial.Metrics, trial.PolicyOutcome = evidence.trace, evidence.metrics, evidence.policy
@@ -233,6 +239,10 @@ func runEvalTrial(ctx context.Context, suiteRoot string, item evalTrialPlan, lim
 	trial.Changes = changes
 	if err != nil {
 		trial.Grade = evalFailure("invalid_files", err.Error())
+		return trial
+	}
+	if isContextComparison(item.variant) {
+		trial.Grade = gradeEvalContext(ctx, suiteRoot, root, f, files, evidence, trial.RunOutcome)
 		return trial
 	}
 	if evidence.toolComparison {
@@ -273,12 +283,12 @@ func openEvalWorkspace(ctx context.Context, root string, f evalFixture) (*Worksp
 	return OpenWorkspace(ctx, source)
 }
 
-func runEvalModel(ctx context.Context, root string, w *Workspace, f evalFixture, variant string, limits Limits) (events []Event, requests int, runErr, recordErr error) {
+func runEvalModel(ctx context.Context, root string, w *Workspace, f evalFixture, variant string, limits Limits) (events []Event, requests int, stats *ContextStats, runErr, recordErr error) {
 	path := filepath.Join(root, "trace.jsonl")
 	start := JournalStart{Task: f.task, Check: evalCheck, ModelID: evalModel, Limits: limits, Fixture: true, FileTools: variant == evalPreciseTools}
 	journal, err := CreateJournal(path, start)
 	if err != nil {
-		return nil, 0, nil, err
+		return nil, 0, nil, nil, err
 	}
 	defer func() { recordErr = errors.Join(recordErr, journal.Close()) }()
 	events = append(events, Event{Kind: EventStart, Start: &start})
@@ -299,6 +309,10 @@ func runEvalModel(ctx context.Context, root string, w *Workspace, f evalFixture,
 	model := &evalModelCounter{model: ScriptedModel(turns)}
 	config := Config{Task: f.task, Check: evalCheck, ModelID: evalModel, Limits: limits, JournalPath: path,
 		Fixture: fixture}
+	if isContextComparison(variant) {
+		config.Context = ContextOptions{MaxBytes: evalContextBytes, Compact: variant == evalCompactContext}
+		model.model = newEvalContextModel(f, limits)
+	}
 	outcome, runErr := Run(ctx, config, model, nil, record)
 	if recordErr == nil {
 		_, code := evalOutcome(runErr)
@@ -307,7 +321,7 @@ func runEvalModel(ctx context.Context, root string, w *Workspace, f evalFixture,
 		}
 		_ = record(Event{Kind: EventEnd, End: &JournalEnd{ExitCode: code}})
 	}
-	return events, model.requests, runErr, recordErr
+	return events, model.requests, outcome.Context, runErr, recordErr
 }
 
 func evalOutcome(err error) (string, int) {
@@ -318,6 +332,8 @@ func evalOutcome(err error) (string, int) {
 		return "denied", 1
 	case errors.Is(err, ErrInvalidTurn):
 		return "rejected", 1
+	case errors.Is(err, ErrContextWindow):
+		return "context_limit", 4
 	case errors.Is(err, ErrLimit):
 		return "budget_exhausted", 4
 	case errors.Is(err, context.Canceled):

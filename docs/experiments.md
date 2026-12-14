@@ -33,3 +33,17 @@ Both variants use the same fixture commits, task text, budget, verification comm
 The evaluator approves only exact commands in its built-in fixture list, in the current trial worktree. `bash_approvals` counts those explicit decisions. `operator_interventions` stays at zero because no human is operating the fake runs. The stale probe intentionally reuses the previous preimage after a successful edit. The ambiguity probe exercises a duplicate match, and both variants also deny a subsequent unapproved Bash proposal. The report counts model requests, accepted turns, tool steps, refusals, reported usage, captured stream bytes, and JSON bytes of model-facing tool results.
 
 The [per-trial raw results](../eval/tool-comparison.tsv) are from seed 7. Each variant passed 15 trials and recorded six stale refusals, three ambiguous refusals and three denied Bash proposals. Scripted Bash approvals fell from 36 to 3. The JSON bytes of tool results were 201,756 for Bash-only and 202,884 with file tools, including the same bounded log captures. The comparison measures tool behavior on fixed fake scripts and trusted fixtures. It provides no estimate of real model quality, cost, or operator workload. Timings vary with the machine and Go cache. Worktrees separate file changes and still run with the user's ordinary filesystem permissions. Keep the worktree free of concurrent writers while using exact edit.
+
+## Context compaction
+
+Run the following from the repository root. The expected failures of the full-history variant yield Orein exit 3. A built binary returns 3 directly. The Go launcher reports the program's exit status separately.
+
+```sh
+go run ./cmd/orein eval --variant context --seed 8 > context-comparison.json
+```
+
+The seed shuffles three fresh pairs on both `retry-counter` and `multi-file-flags`. Run the reserved fixtures individually with `--fixture holdout-retry-limit` or `--fixture holdout-flag-default`. Both modes use the same fixture commits, host checks, scripted model, task, budgets and 4,400-byte serialized request cap. The scripted model checks the host pins and the latest complete check pair. The file oracles independently grade the resulting retry or flag change.
+
+In the [seed-8 trial results](../eval/context-comparison.tsv), full history stopped before its third model request with four recorded check results in each trial. Compaction completed all six trials and kept all six check results in each raw trace. It folded two exchanges over two compactions per trial. The compacted requests peaked at 3,594 bytes for retry and 3,275 bytes for flags. The corresponding blocked full-history requests were 5,346 and 5,027 bytes. The paired traces share the original prefix up to the full-history stop. A separate regression compares complete compacted and unwindowed scripted journals byte for byte.
+
+The cap counts the JSON representation of an Orein model request. The scripted token figures are synthetic and cost is unavailable. This comparison demonstrates request fit and task completion with fixed fake scripts. Older folded output remains in the journal and its original wording no longer appears in the model request. The newest complete exchange stays verbatim, even if that means stopping because the byte cap is too small. Provider continuation and model quality are outside this experiment.

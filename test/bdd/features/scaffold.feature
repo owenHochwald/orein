@@ -50,3 +50,9 @@ Feature: Run Orein offline
     Then the exit code is 0
     And the output contains "ambiguous_attempts"
     And the output contains "bash-plus-file-tools"
+
+  Scenario: Compaction completes a task that exceeds the full context window
+    When I compare context modes on a tiny-window coding task
+    Then the exit code is 3
+    And the output contains "context_limit"
+    And the output contains "oracle_passed"
